@@ -8,7 +8,7 @@ import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useToastStore } from '@shared/stores/toast';
 import { usePosStore } from '../stores/pos';
 import Modal from '@shared/components/Modal.vue';
-import { fmtMoney, fmtTime, PAYMENT_META, ORDER_STATUS, today } from '@shared/utils/format';
+import { fmtMoney, fmtTime, PAYMENT_META, ORDER_STATUS, today, displayOrderNo } from '@shared/utils/format';
 import { specNames } from '@shared/utils/pricing';
 
 const route = useRoute();
@@ -60,7 +60,7 @@ async function continueOrder(o) {
     pos.bindOrder(full, o.table_number || '');
     ordersModal.value = false;
     router.push('/pos');
-    toast.success(full.order_no ? `已載入訂單 ${full.order_no}` : '已載入桌台點餐（尚未下單）');
+    toast.success(full.order_no ? `已載入訂單 ${displayOrderNo(full.order_no)}` : '已載入桌台點餐（尚未下單）');
   } catch (e) {
     toast.error(e.message);
   }
@@ -69,7 +69,7 @@ async function voidOrderRow(o) {
   const isDraft = !o.order_no;
   const msg = isDraft
     ? `訂單尚未下單${o.table_number ? `（桌台 ${o.table_number}）` : ''}，確定清台？購物車內容將清除。`
-    : `確定作廢訂單 ${o.order_no}？此操作無法復原。`;
+    : `確定作廢訂單 ${displayOrderNo(o.order_no)}？此操作無法復原。`;
   if (!confirm(msg)) return;
   try {
     const res = await api.post(`/orders/${o.id}/void`);
@@ -231,7 +231,7 @@ const pageTitle = computed(() => route.meta.title || '');
         >
           <button class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 text-left" @click="showOrderDetail(o)">
             <span class="chip" :class="ORDER_STATUS[o.status]?.cls">{{ ORDER_STATUS[o.status]?.label }}</span>
-            <span class="font-bold text-sm">{{ o.order_no || '未下單' }}</span>
+            <span class="font-bold text-sm">{{ o.order_no ? displayOrderNo(o.order_no) : '未下單' }}</span>
             <span class="text-xs text-gray-400">{{ fmtTime(o.created_at) }}</span>
             <span class="text-xs text-gray-400">{{ o.table_number ? `桌台 ${o.table_number}` : '快餐' }}</span>
             <div class="flex-1" />
@@ -267,7 +267,7 @@ const pageTitle = computed(() => route.meta.title || '');
     <Modal v-model="refundModal" title="退款確認" width="max-w-sm">
       <div class="space-y-3">
         <p class="text-sm text-gray-600">
-          確定對訂單 <b>{{ refundTarget?.order_no }}</b> 進行退款？
+          確定對訂單 <b>{{ displayOrderNo(refundTarget?.order_no) }}</b> 進行退款？
           退款金額 <b class="text-orange-600">{{ fmtMoney(refundTarget?.pay_amount || 0, catalog.currency) }}</b>。
         </p>
         <div>

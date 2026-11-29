@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS payment_methods (
   code TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
   is_enabled INTEGER DEFAULT 1,
+  "show" INTEGER DEFAULT 1,
   fee_rate REAL DEFAULT 0,
   sort_order INTEGER DEFAULT 0
 );
@@ -285,6 +286,16 @@ const DEFAULT_SETTINGS = {
   business_mode: 'table',
 };
 
+/** 支付方式主檔（code 為唯一鍵）。POS_SEED=force 時 upsert，並刪除清單外的方式（不改訂單上的 payment_method）。 */
+const DEFAULT_PAYMENT_METHODS = [
+  { code: 'cash', name: '現金', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 1 },
+  { code: 'alipay', name: '支付寶', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 2 },
+  { code: 'octopus', name: '八達通', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 3 },
+  { code: 'fps', name: '轉數快', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 4 },
+  { code: 'keepta', name: 'Keeta', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 90 },
+  { code: 'foodpanda', name: 'Food Panda', is_enabled: 1, show: 1, fee_rate: 0, sort_order: 91 },
+];
+
 /** @returns {'force'|'off'|'once'} */
 function getSeedMode() {
   const raw = process.env.POS_SEED;
@@ -301,6 +312,29 @@ function seedSettings(d = getDb()) {
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) insertSetting.run(k, v);
 }
 
+/**
+ * 寫入／更新支付方式主檔。
+ * @param {{ prune?: boolean }} opts prune=true 時刪除種子清單以外的方式（訂單付款紀錄仍保留原 code）
+ */
+function seedPaymentMethods(d = getDb(), { prune = false } = {}) {
+  const upsert = d.prepare(`INSERT INTO payment_methods (code, name, is_enabled, "show", fee_rate, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(code) DO UPDATE SET
+      name = excluded.name,
+      is_enabled = excluded.is_enabled,
+      "show" = excluded."show",
+      fee_rate = excluded.fee_rate,
+      sort_order = excluded.sort_order`);
+  for (const m of DEFAULT_PAYMENT_METHODS) {
+    upsert.run(m.code, m.name, m.is_enabled, m.show, m.fee_rate, m.sort_order);
+  }
+  if (prune) {
+    const keep = DEFAULT_PAYMENT_METHODS.map((m) => m.code);
+    const ph = keep.map(() => '?').join(',');
+    d.prepare(`DELETE FROM payment_methods WHERE code NOT IN (${ph})`).run(...keep);
+  }
+}
+
 /** 空庫時寫入員工／支付／示範菜單主檔（不清空既有資料） */
 function seed() {
   const d = getDb();
@@ -314,14 +348,7 @@ function seed() {
   insertStaff.run('cashier', hashPassword('123456'), '李小收', 'cashier');
   insertStaff.run('cashier2', hashPassword('123456'), '陳小銀', 'cashier');
 
-  const insertPay = d.prepare('INSERT OR IGNORE INTO payment_methods (code, name, is_enabled, fee_rate, sort_order) VALUES (?, ?, ?, ?, ?)');
-  insertPay.run('cash', '現金', 1, 0, 1);
-  insertPay.run('alipay', '支付寶', 1, 0, 2);
-  insertPay.run('octopus', '八達通', 1, 0, 3);
-  insertPay.run('fps', '轉數快', 1, 0, 4);
-  // 外賣平台：啟用供報表／結賬記錄，收銀台操作面板不顯示（前端過濾）
-  insertPay.run('keepta', 'Keepta', 1, 0, 90);
-  insertPay.run('foodpanda', 'foodpanda', 1, 0, 91);
+  seedPaymentMethods(d);
 
   const insertCat = d.prepare('INSERT INTO categories (name, sort_order) VALUES (?, ?)');
   const cats = ['飲品', '咖啡', '快餐', '小食', '甜點'];
@@ -358,8 +385,8 @@ function seed() {
 
   const insertTable = d.prepare('INSERT INTO tables (table_number, area, capacity) VALUES (?, ?, ?)');
   for (let i = 1; i <= 18; i++) insertTable.run(`A${i}`, '大廳', 4);
-  for (let i = 1; i <= 10; i++) insertTable.run(`KP${i}`, 'keepta 外賣區', 4);
-  for (let i = 1; i <= 10; i++) insertTable.run(`FP${i}`, 'foodpanda 外賣區', 4);
+  for (let i = 1; i <= 10; i++) insertTable.run(`KP${i}`, 'Keeta 外賣區', 4);
+  for (let i = 1; i <= 10; i++) insertTable.run(`FP${i}`, 'Food Panda 外賣區', 4);
 }
 
 /* ---------------- 遷移：為既有資料庫補欄位 ---------------- */
@@ -439,6 +466,10 @@ function migrate() {
   )`);
   // 既有庫：飲品分類尚無規格時，補上預設口味標籤
   seedDrinkCategorySpecsIfEmpty(d);
+  // 既有庫：飲品分類尚無冷熱選項組時補上（可於後台覆寫單品僅熱／僅凍）
+  seedDrinkTemperatureOptionGroupIfEmpty(d);
+  // 既有庫：已知僅凍飲品補上 temperature 覆寫（未自訂選項組者）
+  seedDrinkColdOnlyOverridesIfNeeded(d);
   // 既有庫：湯底／湯餃分類尚無規格時，補上預設規格
   seedSoupCategorySpecsIfEmpty(d);
   // 既有庫：湯底／湯餃從全域 option_groups 遷移為分類選項組
@@ -488,20 +519,40 @@ function migrate() {
   // 移除包廂桌位（B1–B18）
   d.prepare("DELETE FROM tables WHERE area = '包廂'").run();
   // 補上外賣平台支付方式（既有庫）
+  add('payment_methods', 'show', '"show" INTEGER DEFAULT 1');
+  d.prepare('UPDATE payment_methods SET "show" = 1 WHERE "show" IS NULL').run();
   const ensurePm = (code, name, sort) => {
     if (!d.prepare('SELECT id FROM payment_methods WHERE code = ?').get(code)) {
-      d.prepare('INSERT INTO payment_methods (code, name, is_enabled, fee_rate, sort_order) VALUES (?, ?, 1, 0, ?)')
+      d.prepare('INSERT INTO payment_methods (code, name, is_enabled, "show", fee_rate, sort_order) VALUES (?, ?, 1, 1, 0, ?)')
         .run(code, name, sort);
     }
   };
-  ensurePm('keepta', 'Keepta', 90);
-  ensurePm('foodpanda', 'foodpanda', 91);
+  ensurePm('keepta', 'Keeta', 90);
+  ensurePm('foodpanda', 'Food Panda', 91);
+  d.prepare("UPDATE payment_methods SET name = 'Keeta' WHERE code = 'keepta'").run();
+  d.prepare("UPDATE payment_methods SET name = 'Food Panda' WHERE code = 'foodpanda'").run();
+  d.prepare("UPDATE tables SET area = 'Keeta 外賣區' WHERE LOWER(REPLACE(area, ' ', '')) LIKE '%keepta%'").run();
+  d.prepare("UPDATE tables SET area = 'Food Panda 外賣區' WHERE LOWER(REPLACE(area, ' ', '')) LIKE '%foodpanda%'").run();
   // 移除「記帳」支付方式
   d.prepare("DELETE FROM payment_methods WHERE code = 'credit'").run();
   // 單號改為下單送廚時才發放：既有庫放寬 order_no NOT NULL
   migrateOrderNoNullable(d);
+  stripPosOrderNoPrefix(d);
   // 取消「待清」狀態：既有待清桌台改回空閒
   d.prepare("UPDATE tables SET status = 'available', current_order_id = NULL WHERE status = 'cleaning'").run();
+}
+
+/** 單號去掉 POS 前綴（POS20261129-0002 → 20261129-0002）；與已存在的新格式衝突則略過 */
+function stripPosOrderNoPrefix(d) {
+  const rows = d.prepare("SELECT id, order_no FROM orders WHERE order_no LIKE 'POS%'").all();
+  const findClash = d.prepare('SELECT id FROM orders WHERE order_no = ? AND id != ?');
+  const upd = d.prepare('UPDATE orders SET order_no = ? WHERE id = ?');
+  for (const row of rows) {
+    const next = String(row.order_no || '').replace(/^POS/i, '');
+    if (!next || next === row.order_no) continue;
+    if (findClash.get(next, row.id)) continue;
+    upd.run(next, row.id);
+  }
 }
 
 /** SQLite 無法直接 DROP NOT NULL，需重建 orders 表（暫時關閉 FK） */
@@ -585,7 +636,7 @@ function applyOfficialMenu(d = getDb()) {
     const catSoup = Number(insCat.run('湯底套餐', 1, 1).lastInsertRowid);
     const catDumpling = Number(insCat.run('湯餃套餐', 2, 1).lastInsertRowid);
     const catSnack = Number(insCat.run('精美小食', 3, 0).lastInsertRowid);
-    const catDrink = Number(insCat.run('飲品（跟餐）', 4, 0).lastInsertRowid);
+    const catDrink = Number(insCat.run('飲品', 4, 0).lastInsertRowid);
 
     const insCombo = d.prepare(`INSERT INTO products
       (category_id, name, price, emoji, color, kind, skip_group, is_available)
@@ -625,10 +676,16 @@ function applyOfficialMenu(d = getDb()) {
       }
     }
 
-    // 飲品
+    // 飲品（分類預設冷熱皆可；汽水／凍飲等覆寫為僅凍）
+    seedCategoryOptionGroups(d, catDrink, OFFICIAL_MENU.DRINK_OPTION_GROUPS);
     seedCategorySpecs(d, catDrink, OFFICIAL_MENU.DRINK_SPECS);
-    for (const [name, price, emoji, color] of OFFICIAL_MENU.DRINK_PRODUCTS) {
-      insId(insDrinkStmt, catDrink, name, price, emoji, color);
+    for (const [name, price, emoji, color, tempMode] of OFFICIAL_MENU.DRINK_PRODUCTS) {
+      const id = insId(insDrinkStmt, catDrink, name, price, emoji, color);
+      const tempGroups = tempMode && OFFICIAL_MENU.DRINK_TEMP_OPTION_GROUPS[tempMode];
+      if (tempGroups) {
+        d.prepare('UPDATE products SET use_custom_options = 1 WHERE id = ?').run(id);
+        seedProductOptionGroups(d, id, tempGroups);
+      }
     }
 
     // 時段規則
@@ -682,7 +739,7 @@ function seedNoodleMenuInner(d) {
   const catSoup = Number(insCat.run('湯底套餐', 1, 1).lastInsertRowid);
   const catDumpling = Number(insCat.run('湯餃套餐', 2, 1).lastInsertRowid);
   const catSnack = Number(insCat.run('精美小食', 3, 0).lastInsertRowid);
-  const catDrink = Number(insCat.run('飲品（跟餐）', 4, 0).lastInsertRowid);
+  const catDrink = Number(insCat.run('飲品', 4, 0).lastInsertRowid);
 
   // 湯底／湯餃：分類選項組（套餐向導）
   seedCategoryOptionGroups(d, catSoup, DEFAULT_SOUP_OPTION_GROUPS);
@@ -738,16 +795,24 @@ function seedNoodleMenuInner(d) {
     }
   }
 
-  // 飲品（跟餐價 $7-$10，時段動態計價）
+  // 飲品（跟餐價 $7-$10，時段動態計價；冷熱由 temperature 選項組控制）
   const drinks = [
-    ['奶茶', 7, '🧋', '#b45309'], ['檸檬茶', 7, '🍋', '#65a30d'], ['凍鴛鴦', 9, '☕', '#57534e'],
-    ['咖啡', 8, '☕', '#92400e'], ['汽水', 7, '🥤', '#0ea5e9'], ['豆漿', 8, '🥛', '#fbbf24'],
-    ['酸梅湯', 8, '🍶', '#7c2d12'], ['鮮榨果汁', 10, '🧃', '#f97316'],
+    ['奶茶', 7, '🧋', '#b45309', null], ['檸檬茶', 7, '🍋', '#65a30d', null], ['凍鴛鴦', 9, '☕', '#57534e', 'cold'],
+    ['咖啡', 8, '☕', '#92400e', null], ['汽水', 7, '🥤', '#0ea5e9', 'cold'], ['豆漿', 8, '🥛', '#fbbf24', null],
+    ['酸梅湯', 8, '🍶', '#7c2d12', 'cold'], ['鮮榨果汁', 10, '🧃', '#f97316', 'cold'],
   ];
   const insDrink = d.prepare(`INSERT INTO products
     (category_id, name, price, emoji, color, kind, is_drink, is_available)
     VALUES (?, ?, ?, ?, ?, 'simple', 1, 1)`);
-  for (const [name, price, emoji, color] of drinks) insDrink.run(catDrink, name, price, emoji, color);
+  seedCategoryOptionGroups(d, catDrink, DEFAULT_DRINK_OPTION_GROUPS);
+  for (const [name, price, emoji, color, tempMode] of drinks) {
+    const id = Number(insDrink.run(catDrink, name, price, emoji, color).lastInsertRowid);
+    const tempGroups = tempMode && DEFAULT_DRINK_TEMP_OPTION_GROUPS[tempMode];
+    if (tempGroups) {
+      d.prepare('UPDATE products SET use_custom_options = 1 WHERE id = ?').run(id);
+      seedProductOptionGroups(d, id, tempGroups);
+    }
+  }
 
   // 湯底／湯餃分類預設「規格」（POS 於辣度或第一食品步驟顯示）
   seedCategorySpecs(d, catSoup, DEFAULT_SOUP_SPECS);
@@ -773,6 +838,23 @@ const DEFAULT_SOUP_SPECS = ['走蔥', '走芫茜', '走蔥花', '走蒜', '走�
 const DEFAULT_DUMPLING_SPECS = ['走蔥', '走芫茜', '走蔥花', '走蒜', '打包'];
 /** 預設飲品口味標籤（規格模組；POS 顯示為「口味」） */
 const DEFAULT_DRINK_SPECS = ['走甜', '少甜', '多甜', '走冰', '少冰', '多冰', '加濃', '去冰', '打包'];
+/** 飲品分類預設冷熱選項組（POS 冷熱選擇；不進套餐向導） */
+const DEFAULT_DRINK_OPTION_GROUPS = [
+  {
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['熱', 0, 1], ['凍', 0, 0]],
+  },
+];
+const DEFAULT_DRINK_TEMP_OPTION_GROUPS = {
+  hot: [{
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['熱', 0, 1]],
+  }],
+  cold: [{
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['凍', 0, 1]],
+  }],
+};
 
 /** 湯底分類選項組（與現庫全域 option_groups 一致） */
 const DEFAULT_SOUP_OPTION_GROUPS = [
@@ -999,6 +1081,54 @@ function seedDrinkCategorySpecsIfEmpty(d) {
   seedCategorySpecs(d, drinkCat.id, DEFAULT_DRINK_SPECS);
 }
 
+/** 既有庫：飲品分類尚無 temperature 選項組時補種（預設熱＋凍） */
+function seedDrinkTemperatureOptionGroupIfEmpty(d) {
+  const drinkCats = d.prepare(`
+    SELECT c.id FROM categories c
+    WHERE c.is_deleted = 0 AND (
+      c.name LIKE '%飲品%'
+      OR EXISTS (SELECT 1 FROM products p WHERE p.category_id = c.id AND p.is_drink = 1)
+    )
+    ORDER BY c.sort_order, c.id
+  `).all();
+  for (const cat of drinkCats) {
+    const exists = d.prepare(
+      "SELECT COUNT(*) AS n FROM category_option_groups WHERE category_id = ? AND code = 'temperature'",
+    ).get(cat.id);
+    if (Number(exists?.n) > 0) continue;
+    seedCategoryOptionGroups(d, cat.id, DEFAULT_DRINK_OPTION_GROUPS);
+  }
+}
+
+/** 既有庫：汽水／凍飲等補僅凍覆寫（略過已有自訂選項組的菜品） */
+function seedDrinkColdOnlyOverridesIfNeeded(d) {
+  const flag = d.prepare("SELECT value FROM settings WHERE key = 'drink_temp_cold_seeded'").get();
+  if (flag) return;
+  const coldNames = [
+    '可口可樂', 'KTO可樂', '雪碧', '忌廉', '芬達橙', '西柚汽水', '白桃烏龍',
+    '凍檸七', '凍檸樂', '凍鴛鴦', '汽水', '酸梅湯', '鮮榨果汁',
+  ];
+  const find = d.prepare(`
+    SELECT p.id, p.use_custom_options FROM products p
+    WHERE p.is_drink = 1 AND p.name = ?
+    ORDER BY p.id LIMIT 1
+  `);
+  const countGroups = d.prepare('SELECT COUNT(*) AS n FROM product_option_groups WHERE product_id = ?');
+  for (const name of coldNames) {
+    const p = find.get(name);
+    if (!p) continue;
+    if (Number(p.use_custom_options) === 1 && Number(countGroups.get(p.id)?.n) > 0) continue;
+    d.prepare('UPDATE products SET use_custom_options = 1 WHERE id = ?').run(p.id);
+    // 清掉空的自訂組後寫入僅凍
+    d.prepare(
+      'DELETE FROM product_option_items WHERE group_id IN (SELECT id FROM product_option_groups WHERE product_id = ?)',
+    ).run(p.id);
+    d.prepare('DELETE FROM product_option_groups WHERE product_id = ?').run(p.id);
+    seedProductOptionGroups(d, p.id, DEFAULT_DRINK_TEMP_OPTION_GROUPS.cold);
+  }
+  d.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('drink_temp_cold_seeded', '1');
+}
+
 function initDb() {
   openDb();
   db.exec(SCHEMA);
@@ -1013,8 +1143,9 @@ function initDb() {
   }
 
   if (mode === 'force') {
-    console.log('[POS] POS_SEED enabled — upserting default settings (preserving business days / orders)');
+    console.log('[POS] POS_SEED enabled — upserting default settings / payment methods (preserving business days / orders)');
     seedSettings(d);
+    seedPaymentMethods(d, { prune: true });
   }
 
   // once／force：僅空庫補種主檔；尚未寫入 menu_v2 時補種粉麵菜單

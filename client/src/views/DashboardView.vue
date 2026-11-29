@@ -6,6 +6,7 @@ import { useCatalogStore } from '@shared/stores/catalog';
 import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useToastStore } from '@shared/stores/toast';
 import Modal from '@shared/components/Modal.vue';
+import VoidOpenModal from '../components/VoidOpenModal.vue';
 import { fmtMoney, today } from '@shared/utils/format';
 import { usePosStore } from '../stores/pos';
 
@@ -28,6 +29,7 @@ const dateMismatchModal = ref(false);
 const closedTodayModal = ref(false);
 const closedDay = ref(null);
 const reopening = ref(false);
+const voidOpenModalRef = ref(null);
 
 const NUM_PAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
 
@@ -175,9 +177,25 @@ function logout() {
       </button>
     </div>
 
-    <button type="button" class="mt-10 text-sm font-bold text-brand-100 hover:text-white transition" @click="logout">
+    <button
+      v-if="auth.isManager && businessDay.current"
+      type="button"
+      class="mt-8 text-sm font-bold text-red-200 hover:text-white transition"
+      @click="voidOpenModalRef?.open()"
+    >
+      作廢開市
+    </button>
+
+    <button
+      type="button"
+      class="text-sm font-bold text-brand-100 hover:text-white transition"
+      :class="auth.isManager && businessDay.current ? 'mt-4' : 'mt-10'"
+      @click="logout"
+    >
       登出
     </button>
+
+    <VoidOpenModal ref="voidOpenModalRef" />
 
     <!-- 開市 -->
     <Modal v-model="openModal" title="開市 · 開啟營業日" width="max-w-sm">

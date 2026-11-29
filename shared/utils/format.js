@@ -36,6 +36,11 @@ export function fmtDateTime(s) {
   return String(s).slice(5, 16);
 }
 
+/** 單號顯示：去掉歷史 POS 前綴（POS20261129-0002 → 20261129-0002） */
+export function displayOrderNo(orderNo) {
+  return String(orderNo || '').replace(/^POS/i, '');
+}
+
 /** hex 顏色轉 rgba（用於淺色背景） */
 export function hexA(hex, alpha = 0.1) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex || '');
@@ -59,11 +64,11 @@ export const PAYMENT_META = {
   card: { label: '轉數快', icon: '/payment-icons/fps.png?v=2', img: true },
   /** @deprecated 已從種子／支付清單移除；保留供舊訂單顯示 */
   credit: { label: '記帳', icon: '📒' },
-  keepta: { label: 'Keepta', icon: '🛵' },
-  foodpanda: { label: 'foodpanda', icon: '🐼' },
+  keepta: { label: 'Keeta', icon: '🛵' },
+  foodpanda: { label: 'Food Panda', icon: '🐼' },
 };
 
-/** 外賣平台支付（不顯示於收銀台操作面板，依桌區自動套用） */
+/** 外賣平台支付（桌區預設；是否出現在收銀台格子由 payment_methods.show 控制） */
 export const PLATFORM_PAYMENT_CODES = ['keepta', 'foodpanda'];
 
 export function isPlatformPayment(code) {
@@ -72,7 +77,7 @@ export function isPlatformPayment(code) {
 
 /** 依桌台區域回傳預設支付代碼；非外賣區回傳 null */
 export function paymentForTableArea(area) {
-  const a = String(area || '').toLowerCase();
+  const a = String(area || '').toLowerCase().replace(/\s+/g, '');
   if (a.includes('keepta') || a.includes('keeta')) return 'keepta';
   if (a.includes('foodpanda')) return 'foodpanda';
   return null;

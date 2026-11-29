@@ -1,0 +1,40 @@
+---
+description: POS UI constraints — fixed viewport, no scroll, pagination
+globs: client/src/layouts/PosLayout.vue,client/src/views/PosView.vue,client/src/views/TablesView.vue,client/src/stores/pos.js,client/src/components/ComboWizard.vue,client/src/components/DrinkModal.vue,client/src/components/KitchenTicketModal.vue,client/src/components/DayEndModal.vue
+alwaysApply: false
+---
+
+# POS UI Rules
+
+Applies to the cashier / front-of-house POS UI only (not admin).
+
+## Viewport
+
+- Target resolution: **1024 × 768**
+- Layouts, grids, and modals must fit this size without relying on overflow scroll
+- Design and test at 1024×768; avoid assuming larger screens
+
+## No scrolling — use pagination
+
+- Do **not** add vertical or horizontal scroll on the POS main surface
+- Long lists (products, orders, tables, cart extras, etc.) must use **pagination** (or equivalent page/step controls)
+- Modals and wizards should also fit the viewport; paginate or step through content instead of scrolling
+
+```vue
+<!-- ❌ BAD: scrollable product grid -->
+<div class="h-full overflow-y-auto">
+  <ProductTile v-for="p in allProducts" :key="p.id" />
+</div>
+
+<!-- ✅ GOOD: paginated page that fits 1024×768 -->
+<div class="h-full overflow-hidden">
+  <ProductTile v-for="p in pageItems" :key="p.id" />
+  <Pagination :page="page" :total="totalPages" @change="page = $event" />
+</div>
+```
+
+## Minimize clicks (preferred)
+
+- Prefer defaults, one-tap actions, and fewer confirmation steps when safe
+- Combine related choices into a single step when it does not hurt clarity
+- Optional guideline — do not sacrifice correctness or auditability for one fewer click

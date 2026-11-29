@@ -31,6 +31,23 @@ function resolveChromePath() {
 /**
  * @param {string} html
  * @param {{ widthMm?: number }} [opts]
+ * @returns {string}
+ */
+function wrapHtmlDocument(html, opts = {}) {
+  const widthMm = Number(opts.widthMm) > 0 ? Number(opts.widthMm) : 80;
+  const doc = String(html || '');
+  if (/<html[\s>]/i.test(doc)) return doc;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+          @page { margin: 4mm; size: ${widthMm}mm auto; }
+          body { font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+                 font-size: 12px; color: #111; width: ${widthMm - 8}mm; margin: 0; }
+          pre { font-family: ui-monospace, Menlo, monospace; white-space: pre-wrap; margin: 0; }
+        </style></head><body>${doc}</body></html>`;
+}
+
+/**
+ * @param {string} html
+ * @param {{ widthMm?: number }} [opts]
  * @returns {Promise<Buffer>}
  */
 async function htmlToPdf(html, opts = {}) {
@@ -57,15 +74,7 @@ async function htmlToPdf(html, opts = {}) {
 
   try {
     const page = await browser.newPage();
-    const doc = String(html || '');
-    const wrapped = /<html[\s>]/i.test(doc)
-      ? doc
-      : `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-          @page { margin: 4mm; size: ${widthMm}mm auto; }
-          body { font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
-                 font-size: 12px; color: #111; width: ${widthMm - 8}mm; margin: 0; }
-          pre { font-family: ui-monospace, Menlo, monospace; white-space: pre-wrap; margin: 0; }
-        </style></head><body>${doc}</body></html>`;
+    const wrapped = wrapHtmlDocument(html, { widthMm });
 
     // avoid networkidle0 — local HTML has no network and can flake with "frame detached"
     await page.setContent(wrapped, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -85,4 +94,4 @@ async function htmlToPdf(html, opts = {}) {
   }
 }
 
-module.exports = { htmlToPdf, resolveChromePath };
+module.exports = { htmlToPdf, resolveChromePath, wrapHtmlDocument };

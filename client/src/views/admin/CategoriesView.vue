@@ -450,22 +450,20 @@ onMounted(async () => {
     </div>
 
     <div class="card overflow-x-auto">
-      <table class="w-full text-sm table-fixed">
+      <table class="w-full text-sm table-fixed [&_td]:align-middle [&_th]:align-middle">
         <thead>
           <tr class="text-left text-xs text-gray-400 border-b bg-gray-50">
-            <th class="py-2.5 px-4 w-16">排序</th>
-            <th class="py-2.5 px-4 w-40">分類名稱</th>
-            <th class="py-2.5 px-4 w-20">菜品數</th>
+            <th class="py-2.5 px-4 w-14">排序</th>
+            <th class="py-2.5 px-4 w-28">分類名稱</th>
             <th class="py-2.5 px-4">規格</th>
             <th class="py-2.5 px-4">選項組</th>
-            <th class="py-2.5 px-4 w-28 text-right">操作</th>
+            <th class="py-2.5 px-4 w-40 text-center">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="c in catalog.categories" :key="c.id" class="border-b border-gray-50 hover:bg-gray-50">
             <td class="py-2.5 px-4 text-gray-500">{{ c.sort_order }}</td>
             <td class="py-2.5 px-4 font-extrabold truncate">{{ c.name }}</td>
-            <td class="py-2.5 px-4 text-gray-500">{{ c.product_count }}</td>
             <td class="py-2.5 px-4 text-gray-500 text-xs truncate max-w-0" :title="specsPreview(c)">
               {{ specsPreview(c) }}
             </td>
@@ -473,13 +471,15 @@ onMounted(async () => {
               {{ groupsPreview(c) }}
               <span v-if="Number(c.include_drink_step) === 1" class="text-amber-600"> · 飲品</span>
             </td>
-            <td class="py-2.5 px-4 text-right whitespace-nowrap">
-              <button class="btn-ghost btn-sm" @click="openCat(c)">編輯</button>
-              <button class="btn-ghost btn-sm !text-red-500 ml-1" @click="deleteCat(c)">刪除</button>
+            <td class="py-2.5 px-4 align-middle">
+              <div class="flex items-center justify-center gap-1">
+                <button class="btn-ghost btn-sm" @click="openCat(c)">編輯</button>
+                <button class="btn-ghost btn-sm !text-red-500" @click="deleteCat(c)">刪除</button>
+              </div>
             </td>
           </tr>
           <tr v-if="!catalog.categories.length">
-            <td colspan="6" class="py-10 text-center text-gray-300">尚無分類，請先新增</td>
+            <td colspan="5" class="py-10 text-center text-gray-300">尚無分類，請先新增</td>
           </tr>
         </tbody>
       </table>

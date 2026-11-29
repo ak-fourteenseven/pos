@@ -33,7 +33,11 @@ const PAYMENT_COLORS = {
   cash: '#f59e0b', alipay: '#10b981', octopus: '#f97316', fps: '#2563eb', card: '#2563eb',
   credit: '#8b5cf6', keepta: '#0ea5e9', foodpanda: '#ec4899',
 };
-const payName = (code) => PAYMENT_META[code]?.label || code;
+const payName = (code) => {
+  if (PAYMENT_META[code]?.label) return PAYMENT_META[code].label;
+  const pm = catalog.payments?.find((p) => p.code === code);
+  return pm?.name || code;
+};
 
 const paymentDonut = computed(() =>
   (daily.value?.by_payment || []).map((p) => ({
@@ -290,7 +294,7 @@ const tabs = [
           </div>
           <div class="card p-5">
             <h3 class="font-extrabold mb-4">本月熱銷菜品</h3>
-            <table class="w-full text-sm">
+            <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
               <thead>
                 <tr class="text-left text-xs text-gray-400 border-b">
                   <th class="py-2">菜品</th><th class="py-2 text-right">銷量</th><th class="py-2 text-right">金額</th>
@@ -343,7 +347,7 @@ const tabs = [
         </div>
 
         <div class="card p-5 overflow-x-auto">
-          <table class="w-full text-sm">
+          <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
             <thead>
               <tr class="text-left text-xs text-gray-400 border-b">
                 <th class="py-2">排名</th><th class="py-2">菜品</th><th class="py-2 text-right">銷量</th>
@@ -375,7 +379,7 @@ const tabs = [
       <div class="card p-5 overflow-x-auto">
         <h3 class="font-extrabold mb-3">營業日紀錄</h3>
         <p class="text-xs text-gray-400 mb-3">開市與日結請於收銀台操作；此處供查閱歷史紀錄。</p>
-        <table class="w-full text-sm">
+        <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
           <thead>
             <tr class="text-left text-xs text-gray-400 border-b">
               <th class="py-2">#</th>
@@ -404,8 +408,15 @@ const tabs = [
               <td class="py-2 text-right">{{ fmtMoney(s.cash_amount, cur) }}</td>
               <td class="py-2 text-right">{{ s.order_count }}</td>
               <td class="py-2 text-center">
-                <span class="chip" :class="s.status === 'open' ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'">
-                  {{ s.status === 'open' ? '營業中' : '已日結' }}
+                <span
+                  class="chip"
+                  :class="s.status === 'open'
+                    ? 'bg-emerald-100 text-emerald-700'
+                    : s.status === 'voided'
+                      ? 'bg-red-100 text-red-700'
+                      : 'bg-gray-100 text-gray-500'"
+                >
+                  {{ s.status === 'open' ? '營業中' : s.status === 'voided' ? '已作廢開市' : '已日結' }}
                 </span>
               </td>
             </tr>

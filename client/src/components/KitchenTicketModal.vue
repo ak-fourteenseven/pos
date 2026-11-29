@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import Modal from '@shared/components/Modal.vue';
 import { sendPrintJob, wrapReceiptHtml, escapeHtml } from '@shared/utils/print';
+import { displayOrderNo } from '@shared/utils/format';
 import { useToastStore } from '@shared/stores/toast';
 import { useCatalogStore } from '@shared/stores/catalog';
 
@@ -25,11 +26,16 @@ function onClose() {
 function buildKitchenHtml(ticket) {
   const lines = [];
   lines.push(`<div class="center title">廚房單</div>`);
-  lines.push(`<div class="center muted">${escapeHtml(ticket.order_no || '')}`
-    + (ticket.table_number ? ` · 桌台 ${escapeHtml(ticket.table_number)}` : '')
-    + (ticket.created_at ? ` · ${escapeHtml(ticket.created_at)}` : '')
-    + `</div>`);
-  lines.push(`<div class="center muted">${ticket.appended ? '加菜追加' : '新單'}</div>`);
+  const orderNo = displayOrderNo(ticket.order_no);
+  if (orderNo) {
+    lines.push(`<div class="center muted">${escapeHtml(orderNo)}</div>`);
+  }
+  if (ticket.table_number) {
+    lines.push(`<div class="center muted">桌台 ${escapeHtml(ticket.table_number)}</div>`);
+  }
+  if (ticket.created_at) {
+    lines.push(`<div class="center muted">${escapeHtml(ticket.created_at)}</div>`);
+  }
   lines.push('<hr class="sep"/>');
   if (ticket.food?.length) {
     lines.push('<div class="muted">【後廚】</div>');
@@ -66,7 +72,7 @@ async function print() {
     await sendPrintJob({
       role: 'kitchen',
       html,
-      jobName: `kitchen-${props.ticket.order_no || 'ticket'}`,
+      jobName: `kitchen-${displayOrderNo(props.ticket.order_no) || 'ticket'}`,
       widthMm: 80,
       openDrawer: false,
     });
@@ -85,11 +91,13 @@ async function print() {
     <div v-if="ticket" class="print-area space-y-4">
       <div class="text-center space-y-1">
         <div class="font-extrabold text-lg flex items-center justify-center gap-1.5"><span class="ico">🍳</span>廚房單</div>
-        <div class="text-xs text-gray-400">
-          {{ ticket.order_no }}<span v-if="ticket.table_number"> · 桌台 {{ ticket.table_number }}</span> · {{ ticket.created_at }}
+        <div class="text-xs text-gray-400 space-y-0.5">
+          <div v-if="ticket.order_no">{{ displayOrderNo(ticket.order_no) }}</div>
+          <div v-if="ticket.table_number">桌台 {{ ticket.table_number }}</div>
+          <div v-if="ticket.created_at">{{ ticket.created_at }}</div>
         </div>
-        <span v-if="ticket.appended" class="chip bg-amber-100 text-amber-700">加菜追加</span>
-        <span v-else class="chip bg-brand-100 text-brand-700">新單</span>
+        <span v-if="ticket.appended" class="chip bg-amber-100 text-amber-700 print:hidden">加菜追加</span>
+        <span v-else class="chip bg-brand-100 text-brand-700 print:hidden">新單</span>
       </div>
 
       <div v-if="ticket.food.length" class="rounded-xl border border-gray-200 p-4">

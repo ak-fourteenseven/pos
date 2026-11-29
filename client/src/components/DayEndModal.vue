@@ -3,18 +3,22 @@ import { computed, ref, watch } from 'vue';
 import Modal from '@shared/components/Modal.vue';
 import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useCatalogStore } from '@shared/stores/catalog';
+import { useAuthStore } from '@shared/stores/auth';
 import { useToastStore } from '@shared/stores/toast';
 import { fmtMoney, PAYMENT_META } from '@shared/utils/format';
+import { sendPrintJob, wrapReceiptHtml, escapeHtml } from '@shared/utils/print';
 
 const emit = defineEmits(['done']);
 
 const businessDay = useBusinessDayStore();
 const catalog = useCatalogStore();
+const auth = useAuthStore();
 const toast = useToastStore();
 
 const visible = ref(false);
 const summary = ref(null);
 const ending = ref(false);
+const printing = ref(false);
 const cashDigits = ref('');
 const countedCash = ref(0);
 /** confirm = 對帳輸入；done = 日結完成（返回 / 列印） */
@@ -63,6 +67,83 @@ async function open() {
   }
 }
 
+function hasPrintPrinter() {
+  return !!(catalog.settings.printer_print_only
+    || catalog.settings.printer_open_drawer
+    || catalog.settings.printer_receipt
+    || catalog.settings.printers_from_env === '1');
+}
+
+function money(n) {
+  return fmtMoney(n, catalog.currency);
+}
+
+function buildDayEndReceiptHtml() {
+  const s = summary.value;
+  if (!s) return '';
+  const counted = s.counted_cash != null ? Number(s.counted_cash) : countedCash.value;
+  const expected = s.expected_cash != null
+    ? Number(s.expected_cash)
+    : expectedCash.value;
+  const diff = counted - expected;
+  const cashier = auth.user?.name || auth.user?.username || '—';
+  const printedAt = new Date().toLocaleString('zh-HK', { hour12: false });
+  const payRows = (s.by_payment || []).map((p) =>
+    `<div class="row"><span class="grow">${escapeHtml(payLabel(p.payment_method))} ×${p.order_count}</span>`
+    + `<span>${escapeHtml(money(p.amount))}</span></div>`,
+  ).join('');
+
+  const parts = [
+    `<div class="center title">${escapeHtml(catalog.settings.store_name || '')}</div>`,
+    '<div class="center title">日結單</div>',
+    `<div class="center muted">${escapeHtml(s.business_date || '')}</div>`,
+    `<div class="center muted">${escapeHtml(printedAt)}</div>`,
+    '<hr class="sep"/>',
+    `<div class="row"><span>收銀員</span><span>${escapeHtml(cashier)}</span></div>`,
+    `<div class="row"><span>開市時間</span><span>${escapeHtml(s.start_time || '—')}</span></div>`,
+    `<div class="row"><span>日結時間</span><span>${escapeHtml(s.end_time || printedAt)}</span></div>`,
+    `<div class="row"><span>訂單數</span><span>${Number(s.order_count) || 0}</span></div>`,
+    `<div class="row total"><span>總營業額</span><span>${escapeHtml(money(s.total_sales))}</span></div>`,
+    '<hr class="sep"/>',
+    '<div class="muted">按支付方式</div>',
+    payRows || '<div class="center muted">本日尚無已結帳訂單</div>',
+    '<hr class="sep"/>',
+    '<div class="muted">錢箱對帳</div>',
+    `<div class="row"><span>開市現金</span><span>${escapeHtml(money(s.opening_cash))}</span></div>`,
+    `<div class="row"><span>現金收款</span><span>${escapeHtml(money(s.cash_amount))}</span></div>`,
+    `<div class="row"><span>應有現金</span><span>${escapeHtml(money(expected))}</span></div>`,
+    `<div class="row"><span>實點現金</span><span>${escapeHtml(money(counted))}</span></div>`,
+    `<div class="row total"><span>差額</span><span>${diff === 0 ? '相符' : escapeHtml(money(diff))}</span></div>`,
+    '<hr class="sep"/>',
+    '<div class="center muted">— 日結完 —</div>',
+  ];
+  return wrapReceiptHtml(parts.join('\n'), { title: '日結單' });
+}
+
+async function printDayEndReceipt() {
+  const html = buildDayEndReceiptHtml();
+  if (!html) return;
+  if (!hasPrintPrinter()) {
+    toast.error('尚未設定印表機，無法列印日結單');
+    return;
+  }
+  printing.value = true;
+  try {
+    await sendPrintJob({
+      role: 'receipt',
+      html,
+      jobName: `day-end-${summary.value?.business_date || 'receipt'}`,
+      widthMm: 80,
+      openDrawer: false,
+    });
+    toast.success('已送交日結單列印');
+  } catch (e) {
+    toast.error(e.message || '日結單列印失敗');
+  } finally {
+    printing.value = false;
+  }
+}
+
 async function confirm() {
   if (!cashDigits.value.length) {
     toast.error('請輸入錢箱實點現金');
@@ -70,8 +151,14 @@ async function confirm() {
   }
   ending.value = true;
   try {
-    await businessDay.close({ counted_cash: countedCash.value });
+    const rec = await businessDay.close({ counted_cash: countedCash.value });
+    summary.value = {
+      ...summary.value,
+      ...rec,
+      counted_cash: countedCash.value,
+    };
     phase.value = 'done';
+    await printDayEndReceipt();
   } catch (e) {
     toast.error(e.message);
   } finally {
@@ -81,10 +168,6 @@ async function confirm() {
 
 function goBack() {
   visible.value = false;
-}
-
-function onPrint() {
-  /* 列印日結單：稍後實作 */
 }
 
 /** 日結完成後關閉視窗（含 ✕／遮罩）也要觸發離開流程 */
@@ -138,8 +221,8 @@ defineExpose({ open });
           </div>
         </div>
 
-        <p v-if="phase === 'confirm'" class="text-xs text-gray-400">確認日結後將關閉本日營業日，需重新開市才能繼續收銀。</p>
-        <p v-else class="text-sm font-bold text-emerald-600">日結完成 · 可列印日結單後返回</p>
+        <p v-if="phase === 'confirm'" class="text-xs text-gray-400">確認後將關閉本日營業日並列印日結單，需重新開市才能繼續收銀。</p>
+        <p v-else class="text-sm font-bold text-emerald-600">日結完成 · 可再列印日結單後返回</p>
       </div>
 
       <!-- 右：錢箱對帳 + 數字鍵盤 -->
@@ -206,13 +289,15 @@ defineExpose({ open });
     <template #footer>
       <template v-if="phase === 'confirm'">
         <button class="btn-ghost" :disabled="ending" @click="visible = false">取消</button>
-        <button class="btn-danger" :disabled="ending || !cashDigits.length" @click="confirm">
-          {{ ending ? '日結中…' : '確認日結' }}
+        <button class="btn-danger" :disabled="ending || printing || !cashDigits.length" @click="confirm">
+          {{ ending || printing ? '日結中…' : '確認日結並列印' }}
         </button>
       </template>
       <template v-else>
-        <button class="btn-ghost" @click="goBack">返回</button>
-        <button class="btn-primary" @click="onPrint">列印</button>
+        <button class="btn-ghost" :disabled="printing" @click="goBack">返回</button>
+        <button class="btn-primary" :disabled="printing" @click="printDayEndReceipt">
+          {{ printing ? '列印中…' : '列印' }}
+        </button>
       </template>
     </template>
   </Modal>

@@ -1,0 +1,31 @@
+---
+description: Re-seed process — capture portal setup diffs into seed, then reload setup only
+alwaysApply: true
+---
+
+# Re-seed data
+
+When the user says **re-seed**, **seed**, or **re-seed data**, follow this process. Never invent transactional history.
+
+## Scope
+
+**In:** `settings`, `staff`, `tables`, catalog (`categories`, `products`, specs, option groups/items), `payment_methods` (methods config only).
+
+**Out:** `orders` / `order_items`, `business_days`, sales payments / ledger rows. Preserve these unless the user explicitly asks to wipe them.
+
+## Required process (do not skip)
+
+1. **Diff live DB setup vs seed source** (`server/src/official-menu.js`, defaults in `server/src/db.js` including `DEFAULT_PAYMENT_METHODS`).
+   - Include more than names/prices: option group membership, **item order**, **`is_default`**, `price_diff`, required/multi flags, drink `temperature` overrides, time slots, settings.
+   - For payments: `code`, `name`, `is_enabled`, **`show`**, `fee_rate`, `sort_order`. Portal-created methods not in `DEFAULT_PAYMENT_METHODS` are extras.
+2. **Report portal-only setup changes** clearly (admin UI edits not yet in seed). Example: 湯底「麵類」default live=`米線` vs seed=`幼薯粉`. Example: live has a portal-created payment method not in `DEFAULT_PAYMENT_METHODS`.
+3. **Update the seed source** to match those intentional portal edits (do not reseed first — that would wipe them). Add new payment methods to `DEFAULT_PAYMENT_METHODS` in `server/src/db.js`.
+4. **Then reseed** setup/master via existing paths (`FORCE_MENU=1` + `POS_SEED=1` / `applyOfficialMenu` as appropriate).
+   - `POS_SEED=1` upserts `DEFAULT_SETTINGS` **and** `DEFAULT_PAYMENT_METHODS`, then **deletes payment methods whose `code` is not in the seed list**. Order rows keep their `payment_method` code.
+   - `FORCE_MENU=1` rebuilds catalog / time slots only; it does not write payment methods (that is `POS_SEED`).
+5. **Confirm** only setup changed; orders / business days unchanged. Summarize setup deltas only unless asked for more.
+
+## Notes
+
+- `payment_methods` ≠ payment transactions.
+- Prefer `server/src/db.js` seed helpers (`seedSettings`, `seedPaymentMethods`); do not hand-write parallel seed scripts unless needed.

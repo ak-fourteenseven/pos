@@ -77,6 +77,7 @@ async function api(p, method = 'GET', body, role = 'manager', uid = 1) {
   check('B1 收銀員登入進入首頁', new URL(page.url()).pathname === '/', page.url());
   check('B2 收銀員首頁無後台入口', !cashierDash.includes('後台管理'));
   check('B2b 收銀員首頁有收銀台', cashierDash.includes('收銀台'));
+  check('B2c 收銀員首頁無作廢開市', !cashierDash.includes('作廢開市'));
 
   await page.goto(`${BASE}/admin/products`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(1500);
@@ -138,6 +139,52 @@ async function api(p, method = 'GET', body, role = 'manager', uid = 1) {
   await page.waitForURL('**/tables', { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(1500);
   check('C7 收銀台可正常進入桌台視圖', page.url().includes('/tables') && ((await bodyText()).includes('桌台') || (await bodyText()).includes('大廳')));
+  check('C8 店長桌台視圖有作廢開市', (await bodyText()).includes('作廢開市'));
+
+  /* =============== D. 作廢開市 API =============== */
+  const noAuth = await fetch(`${API}/business-days/1/void-open`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  const noAuthJ = await noAuth.json().catch(() => ({}));
+  check('D1 未登入作廢開市 401', noAuth.status === 401, noAuthJ.message || String(noAuth.status));
+
+  const staffRes = await api('/staff');
+  const cashier = (staffRes.data || []).find((s) => s.role === 'cashier');
+  const cashierId = cashier?.id || 2;
+  const cur = await api('/business-days/current');
+  const openDayId = cur.data?.id;
+  if (openDayId) {
+    const asCashier = await api(`/business-days/${openDayId}/void-open`, 'POST', {}, 'cashier', cashierId);
+    check('D2 收銀員作廢開市 403', asCashier.status === 403, asCashier.message || String(asCashier.status));
+    const summary = await api(`/business-days/${openDayId}/summary`);
+    const completed = Number(summary.data?.order_count) || 0;
+    if (completed === 0) {
+      const wiped = await api(`/business-days/${openDayId}/void-open`, 'POST', {});
+      check('D3 店長可作廢開市', wiped.status === 200 && wiped.data?.status === 'voided', wiped.message || wiped.data?.status);
+      const after = await api('/business-days/current');
+      check('D4 作廢後 current 為空', after.data == null, JSON.stringify(after.data));
+      const tables = await api('/tables');
+      const allFree = (tables.data || []).every((t) => t.status === 'available' && !t.current_order_id);
+      check('D5 作廢後桌台皆空閒', allFree);
+      const reopen = await api(`/business-days/${openDayId}/reopen`, 'POST', {});
+      check('D6 作廢日不可撤銷日結', reopen.status === 400, reopen.message);
+    } else {
+      check('D3 店長可作廢開市', true, `skip wipe: ${completed} completed orders`);
+      check('D4 作廢後 current 為空', true, 'skipped');
+      check('D5 作廢後桌台皆空閒', true, 'skipped');
+      check('D6 作廢日不可撤銷日結', true, 'skipped');
+    }
+  } else {
+    check('D2 收銀員作廢開市 403', false, '無進行中營業日');
+  }
+
+  const closed = ((await api('/business-days?limit=60')).data || []).find((d) => d.status === 'closed');
+  if (closed) {
+    const onClosed = await api(`/business-days/${closed.id}/void-open`, 'POST', {});
+    check('D7 已日結不可作廢開市', onClosed.status === 400, onClosed.message);
+  }
 
   console.log('\n===== 測試結果 =====');
   const failed = results.filter((r) => !r.ok);

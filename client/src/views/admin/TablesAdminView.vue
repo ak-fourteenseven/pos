@@ -79,14 +79,14 @@ async function setStatus(t, status) {
     </div>
 
     <div class="card overflow-x-auto">
-      <table class="w-full text-sm">
+      <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
         <thead>
           <tr class="text-left text-xs text-gray-400 border-b bg-gray-50">
             <th class="py-2.5 px-4">桌號</th>
             <th class="py-2.5 px-4">區域</th>
             <th class="py-2.5 px-4">容納人數</th>
             <th class="py-2.5 px-4">狀態</th>
-            <th class="py-2.5 px-4 text-right">操作</th>
+            <th class="py-2.5 px-4 text-center">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -104,9 +104,11 @@ async function setStatus(t, status) {
                 <option v-for="(s, k) in TABLE_STATUS" :key="k" :value="k" :disabled="k === 'occupied'">{{ s.label }}</option>
               </select>
             </td>
-            <td class="py-2.5 px-4 text-right whitespace-nowrap">
-              <button class="btn-ghost btn-sm" @click="openForm(t)">編輯</button>
-              <button class="btn-ghost btn-sm !text-red-500 ml-1" @click="remove(t)">刪除</button>
+            <td class="py-2.5 px-4 align-middle">
+              <div class="flex items-center justify-center gap-1">
+                <button class="btn-ghost btn-sm" @click="openForm(t)">編輯</button>
+                <button class="btn-ghost btn-sm !text-red-500" @click="remove(t)">刪除</button>
+              </div>
             </td>
           </tr>
         </tbody>

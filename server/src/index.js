@@ -49,25 +49,19 @@ function getSettings(db) {
   }
   return settings;
 }
-/** 外賣桌區 → 固定支付方式（結賬時覆寫） */
-function paymentForTableArea(area) {
-  const a = String(area || '').toLowerCase();
-  if (a.includes('keepta') || a.includes('keeta')) return 'keepta';
-  if (a.includes('foodpanda')) return 'foodpanda';
-  return null;
-}
 function genOrderNo(db) {
   const d = new Date();
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-  // 取當日最大序號（避免掛單刪除/併桌後 COUNT 回滾造成單號重複）
-  const row = db.prepare('SELECT order_no FROM orders WHERE order_no LIKE ? ORDER BY id DESC LIMIT 1')
-    .get(`POS${ymd}-%`);
+  // 取當日最大序號（舊單 POSYYYYMMDD-NNNN 與新單 YYYYMMDD-NNNN 一併計算，避免重複）
+  const rows = db.prepare(
+    'SELECT order_no FROM orders WHERE order_no LIKE ? OR order_no LIKE ?',
+  ).all(`POS${ymd}-%`, `${ymd}-%`);
   let seq = 0;
-  if (row) {
+  for (const row of rows) {
     const m = String(row.order_no).match(/-(\d+)$/);
-    if (m) seq = Number(m[1]);
+    if (m) seq = Math.max(seq, Number(m[1]));
   }
-  return `POS${ymd}-${String(seq + 1).padStart(4, '0')}`;
+  return `${ymd}-${String(seq + 1).padStart(4, '0')}`;
 }
 function recomputeOrderTotal(db, orderId) {
   const row = db.prepare('SELECT COALESCE(SUM(price * quantity), 0) AS s FROM order_items WHERE order_id = ?').get(orderId);
@@ -127,6 +121,30 @@ function buildKitchenTicket(order, items) {
 function freeTable(db, tableId, status = 'available') {
   db.prepare('UPDATE tables SET status = ?, current_order_id = NULL WHERE id = ?').run(status, tableId);
 }
+
+/** 開市／日結：所有桌台恢復空閒；未結帳訂單清台（無單號刪除）或作廢（已發號） */
+function resetFloorForNewDay(db) {
+  const leftover = db.prepare(
+    "SELECT * FROM orders WHERE status IN ('open', 'ordered', 'held')",
+  ).all();
+  const delItems = db.prepare('DELETE FROM order_items WHERE order_id = ?');
+  const delOrder = db.prepare('DELETE FROM orders WHERE id = ?');
+  const voidOrder = db.prepare("UPDATE orders SET status = 'voided' WHERE id = ?");
+  let deleted_drafts = 0;
+  let voided_unpaid = 0;
+  for (const order of leftover) {
+    if (!order.order_no) {
+      delItems.run(order.id);
+      delOrder.run(order.id);
+      deleted_drafts += 1;
+    } else {
+      voidOrder.run(order.id);
+      voided_unpaid += 1;
+    }
+  }
+  db.prepare("UPDATE tables SET status = 'available', current_order_id = NULL").run();
+  return { deleted_drafts, voided_unpaid };
+}
 /** 清理臨時檔案：刪除失敗不影響業務回應 */
 function safeUnlink(file) {
   try { fs.unlinkSync(file); } catch { /* ignore */ }
@@ -142,7 +160,7 @@ function currentTimeSlot(db, now = new Date()) {
 /**
  * 計算飲品最終價格
  * - 下午茶時段：冷熱全免
- * - 午/晚市：熱飲免費；冷飲原價 + 冷飲加價
+ * - 午/晚市：熱飲免費；凍飲固定收 drink_cold_extra（非原價加價）
  */
 function computeDrinkPrice(db, basePrice, temperature, now = new Date()) {
   const base = Number(basePrice) || 0;
@@ -151,9 +169,10 @@ function computeDrinkPrice(db, basePrice, temperature, now = new Date()) {
   const code = slot.code;
   if (Number(slot.drink_all_free) === 1) return { price: 0, period: slot.name, periodCode: code, saved: base };
   if (temperature === 'HOT' && Number(slot.drink_hot_free) === 1) return { price: 0, period: slot.name, periodCode: code, saved: base };
-  if (temperature === 'COLD') {
-    const extra = Number(slot.drink_cold_extra) || 0;
-    return { price: base + extra, period: slot.name, periodCode: code, saved: -extra };
+  // 凍飲加價 = 固定收取該金額（非原價 + 加價）
+  if (temperature === 'COLD' && Number(slot.drink_cold_extra) > 0) {
+    const extra = Number(slot.drink_cold_extra);
+    return { price: extra, period: slot.name, periodCode: code, saved: base - extra };
   }
   return { price: base, period: slot.name, periodCode: code, saved: 0 };
 }
@@ -219,13 +238,45 @@ function categoryHasOptionGroups(db, categoryId) {
   const row = db.prepare('SELECT COUNT(*) AS n FROM category_option_groups WHERE category_id = ?').get(categoryId);
   return Number(row?.n) > 0;
 }
+/** 飲品冷熱選項組：僅供 DrinkModal／跟餐 dock 過濾，不進入套餐向導步驟 */
+const TEMPERATURE_GROUP_CODE = 'temperature';
+
+function mapTemperatureName(name) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  if (/^(🔥|熱|热|HOT|hot)/i.test(n) || /熱飲|热饮/.test(n)) return 'HOT';
+  if (/^(🧊|凍|冻|冷|COLD|cold)/i.test(n) || /凍飲|冻饮|冷飲|冷饮/.test(n)) return 'COLD';
+  return null;
+}
+
+/** @returns {('HOT'|'COLD')[]} */
+function drinkTemperaturesFromGroups(groups) {
+  const g = (groups || []).find((x) => x && String(x.code) === TEMPERATURE_GROUP_CODE);
+  if (!g) return ['HOT', 'COLD'];
+  const allowed = [];
+  for (const it of g.items || []) {
+    const t = mapTemperatureName(it && it.name);
+    if (t && !allowed.includes(t)) allowed.push(t);
+  }
+  return allowed.length ? allowed : ['HOT', 'COLD'];
+}
+
+function normalizeDrinkTemperature(groups, temperature) {
+  const allowed = drinkTemperaturesFromGroups(groups);
+  if (allowed.includes(temperature)) return temperature;
+  return allowed.includes('HOT') ? 'HOT' : (allowed[0] || 'HOT');
+}
+
 function buildStepsFromOptionGroups(groups, includeDrink) {
-  const steps = (groups || []).map((g, i) => ({
-    ...g,
-    step: i + 1,
-    required: Number(g.required) ? 1 : 0,
-    is_multi: Number(g.is_multi) ? 1 : 0,
-  }));
+  // temperature 為飲品冷熱設定，不進向導步驟
+  const steps = (groups || [])
+    .filter((g) => String(g.code) !== TEMPERATURE_GROUP_CODE)
+    .map((g, i) => ({
+      ...g,
+      step: i + 1,
+      required: Number(g.required) ? 1 : 0,
+      is_multi: Number(g.is_multi) ? 1 : 0,
+    }));
   if (includeDrink) {
     steps.push({
       id: 0,
@@ -417,12 +468,15 @@ function computeComboUnitPrice(db, product, it) {
   if (options.drink && options.drink.product_id) {
     const dp = db.prepare('SELECT * FROM products WHERE id = ?').get(options.drink.product_id);
     if (dp) {
-      const calc = computeDrinkPrice(db, Number(dp.price), options.drink.temperature || 'HOT');
+      const drinkGroups = resolveProductOptionGroups(db, dp);
+      const temperature = normalizeDrinkTemperature(drinkGroups, options.drink.temperature || 'HOT');
+      const calc = computeDrinkPrice(db, Number(dp.price), temperature);
       const prefs = prefEntries(options.drink.preferences);
       // 時段免費（final 0）不加口味加價；否則加上 preferences 的 price_diff
       const priced = calc.price === 0 ? 0 : calc.price + prefsSum(prefs);
       options.drink = {
         ...options.drink,
+        temperature,
         product_id: dp.id,
         name: dp.name,
         base_price: Number(dp.price),
@@ -1387,12 +1441,7 @@ app.post('/api/orders/:id/pay', (req, res) => {
   if (!order) return fail(res, '訂單不存在', 404);
   if (order.status === 'completed') return fail(res, '訂單已結帳');
   if (order.status === 'voided') return fail(res, '訂單已作廢');
-  let { payment_method, discount_amount = 0, received_amount = 0 } = req.body || {};
-  if (order.table_id) {
-    const t = db.prepare('SELECT area FROM tables WHERE id = ?').get(order.table_id);
-    const platformPay = paymentForTableArea(t?.area);
-    if (platformPay) payment_method = platformPay;
-  }
+  const { payment_method, discount_amount = 0, received_amount = 0 } = req.body || {};
   if (!payment_method) return fail(res, '請選擇支付方式');
   const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
   if (!items.length) return fail(res, '訂單無明細，無法結帳');
@@ -1474,13 +1523,34 @@ app.get('/api/payment-methods', (req, res) => {
   const db = getDb();
   ok(res, db.prepare('SELECT * FROM payment_methods ORDER BY sort_order, id').all());
 });
+app.post('/api/payment-methods', managerOnly, (req, res) => {
+  const db = getDb();
+  let { code, name, is_enabled = 1, show = 1, fee_rate = 0, sort_order } = req.body || {};
+  name = String(name || '').trim();
+  code = String(code || '').trim().toLowerCase();
+  if (!name) return fail(res, '請輸入名稱');
+  if (!code) return fail(res, '請輸入代碼');
+  if (!/^[a-z][a-z0-9_]{0,31}$/.test(code)) {
+    return fail(res, '代碼須為小寫英數／底線，且以字母開頭');
+  }
+  if (db.prepare('SELECT id FROM payment_methods WHERE code = ?').get(code)) {
+    return fail(res, '代碼已存在');
+  }
+  const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM payment_methods').get().m;
+  const sort = sort_order != null ? Number(sort_order) : Number(maxSort) + 1;
+  const r = db.prepare(
+    'INSERT INTO payment_methods (code, name, is_enabled, "show", fee_rate, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(code, name, Number(is_enabled) ? 1 : 0, Number(show) ? 1 : 0, Number(fee_rate) || 0, sort);
+  ok(res, db.prepare('SELECT * FROM payment_methods WHERE id = ?').get(Number(r.lastInsertRowid)));
+});
 app.put('/api/payment-methods/:id', managerOnly, (req, res) => {
   const db = getDb();
   const pm = db.prepare('SELECT * FROM payment_methods WHERE id = ?').get(req.params.id);
   if (!pm) return fail(res, '支付方式不存在', 404);
-  const { name, is_enabled, fee_rate } = req.body || {};
-  db.prepare('UPDATE payment_methods SET name = ?, is_enabled = ?, fee_rate = ? WHERE id = ?')
-    .run(name ?? pm.name, is_enabled ?? pm.is_enabled, fee_rate ?? pm.fee_rate, pm.id);
+  const { name, is_enabled, show, fee_rate } = req.body || {};
+  const showVal = show === undefined ? pm.show : (Number(show) ? 1 : 0);
+  db.prepare('UPDATE payment_methods SET name = ?, is_enabled = ?, "show" = ?, fee_rate = ? WHERE id = ?')
+    .run(name ?? pm.name, is_enabled ?? pm.is_enabled, showVal, fee_rate ?? pm.fee_rate, pm.id);
   ok(res, { updated: true });
 });
 
@@ -1617,11 +1687,19 @@ app.post('/api/business-days/open', (req, res) => {
   opening_cash = Math.max(0, Number(opening_cash) || 0);
   business_date = String(business_date || todayYmd()).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(business_date)) return fail(res, '營業日格式錯誤');
-  const r = db.prepare(`INSERT INTO business_days
-    (business_date, opening_cash, start_time, cashier_id, status)
-    VALUES (?, ?, datetime('now','localtime'), ?, 'open')`)
-    .run(business_date, opening_cash, req.user.id);
-  ok(res, db.prepare('SELECT * FROM business_days WHERE id = ?').get(Number(r.lastInsertRowid)));
+  db.exec('BEGIN');
+  try {
+    resetFloorForNewDay(db);
+    const r = db.prepare(`INSERT INTO business_days
+      (business_date, opening_cash, start_time, cashier_id, status)
+      VALUES (?, ?, datetime('now','localtime'), ?, 'open')`)
+      .run(business_date, opening_cash, req.user.id);
+    db.exec('COMMIT');
+    ok(res, db.prepare('SELECT * FROM business_days WHERE id = ?').get(Number(r.lastInsertRowid)));
+  } catch (e) {
+    db.exec('ROLLBACK');
+    return fail(res, e.message || '開市失敗', 500);
+  }
 });
 app.get('/api/business-days/:id/summary', (req, res) => {
   const db = getDb();
@@ -1640,12 +1718,21 @@ app.post('/api/business-days/:id/close', (req, res) => {
     return fail(res, '無權日結此營業日', 403);
   }
   if (day.status === 'closed') return fail(res, '該營業日已日結');
+  if (day.status === 'voided') return fail(res, '該營業日已作廢開市');
   const summary = businessDaySummary(db, day);
   const counted = Math.max(0, Number((req.body || {}).counted_cash));
   const countedCash = Number.isFinite(counted) ? counted : null;
-  db.prepare(`UPDATE business_days SET end_time = datetime('now','localtime'), total_sales = ?,
-    cash_amount = ?, order_count = ?, counted_cash = ?, status = 'closed' WHERE id = ?`)
-    .run(summary.total_sales, summary.cash_amount, summary.order_count, countedCash, day.id);
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE business_days SET end_time = datetime('now','localtime'), total_sales = ?,
+      cash_amount = ?, order_count = ?, counted_cash = ?, status = 'closed' WHERE id = ?`)
+      .run(summary.total_sales, summary.cash_amount, summary.order_count, countedCash, day.id);
+    resetFloorForNewDay(db);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    return fail(res, e.message || '日結失敗', 500);
+  }
   ok(res, {
     ...db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id),
     by_payment: summary.by_payment,
@@ -1667,6 +1754,41 @@ app.post('/api/business-days/:id/reopen', (req, res) => {
   if (otherOpen) return fail(res, '已有進行中的營業日，請先日結後再撤銷');
   db.prepare(`UPDATE business_days SET status = 'open', end_time = NULL WHERE id = ?`).run(day.id);
   ok(res, db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id));
+});
+/** 作廢開市：退款本日已結帳訂單、清台，並結束營業日（不可撤銷日結還原） */
+app.post('/api/business-days/:id/void-open', (req, res) => {
+  const db = getDb();
+  if (!req.user.id) return fail(res, '請先登入', 401);
+  if (req.user.role !== 'manager') return fail(res, '此操作需要店長權限', 403);
+  const day = db.prepare('SELECT * FROM business_days WHERE id = ?').get(req.params.id);
+  if (!day) return fail(res, '營業日不存在', 404);
+  if (day.status === 'closed') return fail(res, '該營業日已日結，無法作廢開市');
+  if (day.status === 'voided') return fail(res, '該營業日已作廢開市');
+  if (day.status !== 'open') return fail(res, '僅進行中的營業日可作廢開市');
+
+  const summary = businessDaySummary(db, day);
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE orders SET status = 'refunded', refunded_at = ?, refund_reason = ?, refunded_by = ?
+      WHERE business_day_id = ? AND status = 'completed'`).run(
+      nowStr(), '作廢開市', req.user.id, day.id,
+    );
+    const floor = resetFloorForNewDay(db);
+    db.prepare(`UPDATE business_days SET end_time = datetime('now','localtime'), total_sales = ?,
+      cash_amount = ?, order_count = ?, status = 'voided' WHERE id = ?`)
+      .run(summary.total_sales, summary.cash_amount, summary.order_count, day.id);
+    db.exec('COMMIT');
+    ok(res, {
+      ...db.prepare('SELECT * FROM business_days WHERE id = ?').get(day.id),
+      refunded_count: summary.order_count,
+      refunded_total: summary.total_sales,
+      deleted_drafts: floor.deleted_drafts,
+      voided_unpaid: floor.voided_unpaid,
+    });
+  } catch (e) {
+    db.exec('ROLLBACK');
+    return fail(res, e.message || '作廢開市失敗', 500);
+  }
 });
 
 /* ================= 報表 ================= */

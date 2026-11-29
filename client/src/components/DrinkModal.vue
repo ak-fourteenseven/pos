@@ -1,7 +1,15 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import Modal from '@shared/components/Modal.vue';
-import { DRINK_PREFS, drinkPrice, normalizeSpecEntries, slotRuleText, specPriceSum } from '@shared/utils/pricing';
+import {
+  DRINK_PREFS,
+  defaultDrinkTemperature,
+  drinkPrice,
+  drinkTemperatures,
+  normalizeSpecEntries,
+  slotRuleText,
+  specPriceSum,
+} from '@shared/utils/pricing';
 import { fmtMoney } from '@shared/utils/format';
 
 const props = defineProps({
@@ -23,6 +31,8 @@ const temperature = ref('HOT');
 const preferences = ref([]);
 const qty = ref(1);
 
+const allowedTemps = computed(() => drinkTemperatures(props.product));
+
 const prefOptions = computed(() => {
   const list = normalizeSpecEntries(props.product?.resolved_specs || []);
   if (list.length) return list;
@@ -31,9 +41,15 @@ const prefOptions = computed(() => {
 
 watch(() => props.modelValue, (open) => {
   if (!open) return;
-  temperature.value = 'HOT';
+  temperature.value = defaultDrinkTemperature(props.product);
   preferences.value = [];
   qty.value = 1;
+});
+
+watch(allowedTemps, (temps) => {
+  if (!temps.includes(temperature.value)) {
+    temperature.value = defaultDrinkTemperature(props.product);
+  }
 });
 
 const calc = computed(() => {
@@ -78,9 +94,19 @@ function confirmAdd() {
 
       <div>
         <div class="label">冷熱選擇</div>
-        <div class="grid grid-cols-2 gap-2">
-          <button class="rounded-xl border-2 py-3 font-bold transition" :class="temperature === 'HOT' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200'" @click="temperature = 'HOT'">🔥 熱飲</button>
-          <button class="rounded-xl border-2 py-3 font-bold transition" :class="temperature === 'COLD' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200'" @click="temperature = 'COLD'">🧊 凍飲</button>
+        <div class="grid gap-2" :class="allowedTemps.length > 1 ? 'grid-cols-2' : 'grid-cols-1'">
+          <button
+            v-if="allowedTemps.includes('HOT')"
+            class="rounded-xl border-2 py-3 font-bold transition"
+            :class="temperature === 'HOT' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200'"
+            @click="temperature = 'HOT'"
+          >🔥 熱飲</button>
+          <button
+            v-if="allowedTemps.includes('COLD')"
+            class="rounded-xl border-2 py-3 font-bold transition"
+            :class="temperature === 'COLD' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200'"
+            @click="temperature = 'COLD'"
+          >🧊 凍飲</button>
         </div>
       </div>
 

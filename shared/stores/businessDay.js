@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { api } from '../api';
 import { useAuthStore } from './auth';
 import { useToastStore } from './toast';
+import { useCatalogStore } from './catalog';
 
 /** 營業日 store（開市 / 日結，per cashier） */
 export const useBusinessDayStore = defineStore('businessDay', {
@@ -31,6 +32,7 @@ export const useBusinessDayStore = defineStore('businessDay', {
     async open({ opening_cash = 0, business_date } = {}) {
       this.current = await api.post('/business-days/open', { opening_cash, business_date });
       this.latest = this.current;
+      try { await useCatalogStore().reloadTables(); } catch { /* ignore */ }
       useToastStore().success(`已開市 · 營業日 ${this.current.business_date}`);
       return this.current;
     },
@@ -49,6 +51,7 @@ export const useBusinessDayStore = defineStore('businessDay', {
       this.current = null;
       this.summary = null;
       this.latest = rec;
+      try { await useCatalogStore().reloadTables(); } catch { /* ignore */ }
       useToastStore().success(`日結完成 · 訂單 ${rec.order_count} · 營業額 ${rec.total_sales}`);
       return rec;
     },
@@ -59,6 +62,17 @@ export const useBusinessDayStore = defineStore('businessDay', {
       this.latest = this.current;
       useToastStore().success(`已撤銷日結 · 營業日 ${this.current.business_date}`);
       return this.current;
+    },
+    async voidOpen(id) {
+      const dayId = id || this.current?.id;
+      if (!dayId) return null;
+      const rec = await api.post(`/business-days/${dayId}/void-open`);
+      this.current = null;
+      this.summary = null;
+      this.latest = rec;
+      try { await useCatalogStore().reloadTables(); } catch { /* ignore */ }
+      useToastStore().success(`已作廢開市 · 退款 ${rec.refunded_count ?? 0} 筆`);
+      return rec;
     },
     async loadRecords() {
       this.records = await api.get('/business-days?limit=60');

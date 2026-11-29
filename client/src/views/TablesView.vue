@@ -2,23 +2,27 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '@shared/api';
+import { useAuthStore } from '@shared/stores/auth';
 import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useCatalogStore } from '@shared/stores/catalog';
 import { usePosStore } from '../stores/pos';
 import { useToastStore } from '@shared/stores/toast';
 import { fmtMoney, TABLE_STATUS } from '@shared/utils/format';
 import DayEndModal from '../components/DayEndModal.vue';
+import VoidOpenModal from '../components/VoidOpenModal.vue';
 
 const catalog = useCatalogStore();
 const businessDay = useBusinessDayStore();
 const pos = usePosStore();
 const toast = useToastStore();
 const router = useRouter();
+const auth = useAuthStore();
 
 const loading = ref(false);
 const mergeMode = ref(false);
 const mergeSelected = ref([]); // table ids
 const dayEndModalRef = ref(null);
+const voidOpenModalRef = ref(null);
 
 onMounted(async () => {
   try {
@@ -163,9 +167,17 @@ async function doMerge() {
         :title="businessDay.current ? '日結' : '尚未開市，無法日結'"
         @click="dayEndModalRef?.open()"
       >日結</button>
+      <button
+        v-if="auth.isManager"
+        class="btn-danger btn-sm"
+        :disabled="!businessDay.current"
+        :title="businessDay.current ? '作廢開市' : '尚未開市，無法作廢開市'"
+        @click="voidOpenModalRef?.open()"
+      >作廢開市</button>
     </div>
 
     <DayEndModal ref="dayEndModalRef" @done="router.push('/')" />
+    <VoidOpenModal ref="voidOpenModalRef" @done="router.push('/')" />
 
     <!-- 桌台看板：每列最多 10 格；固定 桌號/人數 → 金額 → 操作，高度一致 -->
     <div v-for="[area, list] in areas" :key="area" class="mb-5">

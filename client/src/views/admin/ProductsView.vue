@@ -552,7 +552,7 @@ onMounted(async () => {
     </div>
 
     <div class="card overflow-x-auto">
-      <table class="w-full text-sm">
+      <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
         <thead>
           <tr class="text-left text-xs text-gray-400 border-b bg-gray-50">
             <th class="py-2.5 px-4">菜品</th>
@@ -560,7 +560,7 @@ onMounted(async () => {
             <th class="py-2.5 px-4">價格</th>
             <th class="py-2.5 px-4">規格</th>
             <th class="py-2.5 px-4 text-center">狀態</th>
-            <th class="py-2.5 px-4 text-right">操作</th>
+            <th class="py-2.5 px-4 text-center">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -594,9 +594,11 @@ onMounted(async () => {
                 {{ Number(p.is_available) === 1 ? '上架' : '下架' }}
               </button>
             </td>
-            <td class="py-2.5 px-4 text-right whitespace-nowrap">
-              <button class="btn-ghost btn-sm" @click="openProduct(p)">編輯</button>
-              <button class="btn-ghost btn-sm !text-red-500 ml-1" @click="deleteProduct(p)">刪除</button>
+            <td class="py-2.5 px-4 align-middle">
+              <div class="flex items-center justify-center gap-1">
+                <button class="btn-ghost btn-sm" @click="openProduct(p)">編輯</button>
+                <button class="btn-ghost btn-sm !text-red-500" @click="deleteProduct(p)">刪除</button>
+              </div>
             </td>
           </tr>
           <tr v-if="!products.length">
@@ -636,125 +638,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div>
-          <label class="label">圖示（emoji）</label>
-          <div class="flex flex-wrap gap-1.5">
-            <button
-              v-for="e in EMOJI_LIST"
-              :key="e"
-              class="w-9 h-9 rounded-lg border-2 text-lg leading-none"
-              :class="prodForm.emoji === e ? 'border-brand-500 bg-brand-50' : 'border-gray-200'"
-              @click="prodForm.emoji = e"
-            >
-              {{ e }}
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <label class="label">標記顏色</label>
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-for="c in COLOR_LIST"
-              :key="c"
-              class="w-8 h-8 rounded-full border-2 transition"
-              :class="prodForm.color === c ? 'border-gray-800 scale-110' : 'border-transparent'"
-              :style="{ background: c }"
-              @click="prodForm.color = c"
-            />
-          </div>
-        </div>
-
-        <div class="border-t border-gray-100 pt-3">
-          <div class="flex items-center justify-between mb-2">
-            <label class="label !mb-0">規格</label>
-            <div class="flex items-center gap-3">
-              <span v-if="prodForm.use_custom_specs" class="text-xs text-gray-400">點擊編輯 · 拖曳排序 · 儲存後才寫入</span>
-              <label class="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
-                <input
-                  type="checkbox"
-                  class="accent-brand-500"
-                  :checked="prodForm.use_custom_specs"
-                  @change="toggleCustomSpecs($event.target.checked)"
-                />
-                覆寫分類預設
-              </label>
-            </div>
-          </div>
-
-          <!-- 繼承分類：唯讀預覽 -->
-          <div v-if="!prodForm.use_custom_specs" class="space-y-2">
-            <div
-              v-for="s in categoryDefaultSpecs"
-              :key="s.id"
-              class="rounded-xl border border-gray-100 bg-gray-50 px-2.5 py-2 flex items-center gap-2"
-            >
-              <span class="flex-1 text-sm font-bold text-gray-500 truncate">
-                {{ s.name }}
-                <span v-if="Number(s.price_diff)" class="ml-1 text-xs font-normal text-brand-600">
-                  {{ Number(s.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(s.price_diff, catalog.currency) }}
-                </span>
-              </span>
-            </div>
-            <p v-if="!categoryDefaultSpecs.length" class="text-xs text-gray-300 py-1">分類尚無預設規格</p>
-          </div>
-
-          <!-- 覆寫：可編輯／拖曳列表（僅草稿） -->
-          <div v-else class="space-y-2">
-            <div
-              v-for="(s, i) in prodForm.product_specs"
-              :key="s.id"
-              class="rounded-xl border border-gray-200 bg-white"
-              :class="dragFrom === i ? 'opacity-60' : ''"
-              :draggable="editingSpecId !== s.id"
-              @dragstart="onDragStart(i, $event)"
-              @dragover="onDragOver"
-              @drop="onDrop(i, $event)"
-            >
-              <div v-if="editingSpecId === s.id" class="flex flex-wrap items-center gap-2 p-2.5" @click.stop>
-                <input v-model="editName" class="input !py-1.5 !text-sm flex-1 min-w-[8rem]" placeholder="名稱" @keydown.enter.prevent="saveEditSpec" />
-                <input v-model.number="editPrice" type="number" class="input !py-1.5 !text-sm !w-24" placeholder="加價" @keydown.enter.prevent="saveEditSpec" />
-                <button type="button" class="btn-primary btn-sm" @click="saveEditSpec">確定</button>
-                <button type="button" class="btn-ghost btn-sm" @click="cancelEditSpec">取消</button>
-              </div>
-              <div v-else class="flex items-center gap-2 px-2.5 py-2 cursor-grab active:cursor-grabbing">
-                <span class="text-gray-300 text-xs select-none" title="拖曳排序">⋮⋮</span>
-                <button
-                  type="button"
-                  class="flex-1 text-left text-sm font-bold text-gray-700 truncate"
-                  @click="startEditSpec(s)"
-                >
-                  {{ s.name }}
-                  <span v-if="Number(s.price_diff)" class="ml-1 text-xs font-normal text-brand-600">
-                    {{ Number(s.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(s.price_diff, catalog.currency) }}
-                  </span>
-                </button>
-                <button type="button" class="btn-ghost btn-sm !text-red-500 !px-2" title="刪除" @click.stop="deleteProductTag(s)">×</button>
-              </div>
-            </div>
-
-            <p v-if="!prodForm.product_specs.length" class="text-xs text-gray-300 py-1">尚無規格</p>
-
-            <div class="flex gap-1.5 items-center pt-1">
-              <input
-                v-model="newSpecName"
-                class="input !py-1.5 !text-sm flex-1"
-                placeholder="新增規格名稱"
-                @keydown.enter.prevent="addProductTag"
-              />
-              <input
-                v-model.number="newSpecPrice"
-                type="number"
-                class="input !py-1.5 !text-sm !w-24"
-                placeholder="加價"
-                @keydown.enter.prevent="addProductTag"
-              />
-              <button type="button" class="btn-ghost btn-sm" @click="addProductTag">＋</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- 選項組：分類預設或菜品自訂（分類可為空，如精美小食） -->
+        <!-- 選項組（置於規格上方，避免長規格列表把區塊藏在捲動下方；分類可為空，如精美小食） -->
         <div class="border-t border-gray-100 pt-3">
           <div class="flex items-center justify-between mb-2">
             <label class="label !mb-0">選項組</label>
@@ -889,6 +773,124 @@ onMounted(async () => {
                 <button type="button" class="btn-ghost btn-sm" @click="addGroup">＋ 新增選項組</button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="border-t border-gray-100 pt-3">
+          <div class="flex items-center justify-between mb-2">
+            <label class="label !mb-0">規格</label>
+            <div class="flex items-center gap-3">
+              <span v-if="prodForm.use_custom_specs" class="text-xs text-gray-400">點擊編輯 · 拖曳排序 · 儲存後才寫入</span>
+              <label class="flex items-center gap-1.5 text-xs text-gray-500 cursor-pointer">
+                <input
+                  type="checkbox"
+                  class="accent-brand-500"
+                  :checked="prodForm.use_custom_specs"
+                  @change="toggleCustomSpecs($event.target.checked)"
+                />
+                覆寫分類預設
+              </label>
+            </div>
+          </div>
+
+          <!-- 繼承分類：唯讀預覽 -->
+          <div v-if="!prodForm.use_custom_specs" class="space-y-2">
+            <div
+              v-for="s in categoryDefaultSpecs"
+              :key="s.id"
+              class="rounded-xl border border-gray-100 bg-gray-50 px-2.5 py-2 flex items-center gap-2"
+            >
+              <span class="flex-1 text-sm font-bold text-gray-500 truncate">
+                {{ s.name }}
+                <span v-if="Number(s.price_diff)" class="ml-1 text-xs font-normal text-brand-600">
+                  {{ Number(s.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(s.price_diff, catalog.currency) }}
+                </span>
+              </span>
+            </div>
+            <p v-if="!categoryDefaultSpecs.length" class="text-xs text-gray-300 py-1">分類尚無預設規格</p>
+          </div>
+
+          <!-- 覆寫：可編輯／拖曳列表（僅草稿） -->
+          <div v-else class="space-y-2">
+            <div
+              v-for="(s, i) in prodForm.product_specs"
+              :key="s.id"
+              class="rounded-xl border border-gray-200 bg-white"
+              :class="dragFrom === i ? 'opacity-60' : ''"
+              :draggable="editingSpecId !== s.id"
+              @dragstart="onDragStart(i, $event)"
+              @dragover="onDragOver"
+              @drop="onDrop(i, $event)"
+            >
+              <div v-if="editingSpecId === s.id" class="flex flex-wrap items-center gap-2 p-2.5" @click.stop>
+                <input v-model="editName" class="input !py-1.5 !text-sm flex-1 min-w-[8rem]" placeholder="名稱" @keydown.enter.prevent="saveEditSpec" />
+                <input v-model.number="editPrice" type="number" class="input !py-1.5 !text-sm !w-24" placeholder="加價" @keydown.enter.prevent="saveEditSpec" />
+                <button type="button" class="btn-primary btn-sm" @click="saveEditSpec">確定</button>
+                <button type="button" class="btn-ghost btn-sm" @click="cancelEditSpec">取消</button>
+              </div>
+              <div v-else class="flex items-center gap-2 px-2.5 py-2 cursor-grab active:cursor-grabbing">
+                <span class="text-gray-300 text-xs select-none" title="拖曳排序">⋮⋮</span>
+                <button
+                  type="button"
+                  class="flex-1 text-left text-sm font-bold text-gray-700 truncate"
+                  @click="startEditSpec(s)"
+                >
+                  {{ s.name }}
+                  <span v-if="Number(s.price_diff)" class="ml-1 text-xs font-normal text-brand-600">
+                    {{ Number(s.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(s.price_diff, catalog.currency) }}
+                  </span>
+                </button>
+                <button type="button" class="btn-ghost btn-sm !text-red-500 !px-2" title="刪除" @click.stop="deleteProductTag(s)">×</button>
+              </div>
+            </div>
+
+            <p v-if="!prodForm.product_specs.length" class="text-xs text-gray-300 py-1">尚無規格</p>
+
+            <div class="flex gap-1.5 items-center pt-1">
+              <input
+                v-model="newSpecName"
+                class="input !py-1.5 !text-sm flex-1"
+                placeholder="新增規格名稱"
+                @keydown.enter.prevent="addProductTag"
+              />
+              <input
+                v-model.number="newSpecPrice"
+                type="number"
+                class="input !py-1.5 !text-sm !w-24"
+                placeholder="加價"
+                @keydown.enter.prevent="addProductTag"
+              />
+              <button type="button" class="btn-ghost btn-sm" @click="addProductTag">＋</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="label">圖示（emoji）</label>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="e in EMOJI_LIST"
+              :key="e"
+              class="w-9 h-9 rounded-lg border-2 text-lg leading-none"
+              :class="prodForm.emoji === e ? 'border-brand-500 bg-brand-50' : 'border-gray-200'"
+              @click="prodForm.emoji = e"
+            >
+              {{ e }}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label class="label">標記顏色</label>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="c in COLOR_LIST"
+              :key="c"
+              class="w-8 h-8 rounded-full border-2 transition"
+              :class="prodForm.color === c ? 'border-gray-800 scale-110' : 'border-transparent'"
+              :style="{ background: c }"
+              @click="prodForm.color = c"
+            />
           </div>
         </div>
 

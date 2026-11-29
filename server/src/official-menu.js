@@ -38,7 +38,8 @@ const SNACK_PRODUCTS = [
   ['家鄉春卷', 26, '🌯', '#ea580c', null, null],
 ];
 
-// [name, price, emoji, color]
+// [name, price, emoji, color, tempMode?]
+// tempMode: undefined/'both'（繼承分類）| 'hot' | 'cold'
 const DRINK_PRODUCTS = [
   ['奶茶', 7, '🧋', '#b45309'],
   ['檸茶', 7, '🍋', '#65a30d'],
@@ -48,25 +49,45 @@ const DRINK_PRODUCTS = [
   ['檸蜜', 7, '🍯', '#ca8a04'],
   ['菜蜜', 7, '🍯', '#65a30d'],
   ['華田', 7, '🥤', '#a16207'],
-  ['可口可樂', 7, '🥤', '#dc2626'],
-  ['KTO可樂', 7, '🥤', '#b91c1c'],
-  ['雪碧', 7, '🥤', '#16a34a'],
-  ['忌廉', 7, '🥤', '#eab308'],
-  ['芬達橙', 7, '🍊', '#ea580c'],
-  ['西柚汽水', 7, '🥤', '#f43f5e'],
-  ['白桃烏龍', 7, '🍵', '#ec4899'],
+  ['可口可樂', 7, '🥤', '#dc2626', 'cold'],
+  ['KTO可樂', 7, '🥤', '#b91c1c', 'cold'],
+  ['雪碧', 7, '🥤', '#16a34a', 'cold'],
+  ['忌廉', 7, '🥤', '#eab308', 'cold'],
+  ['芬達橙', 7, '🍊', '#ea580c', 'cold'],
+  ['西柚汽水', 7, '🥤', '#f43f5e', 'cold'],
+  ['白桃烏龍', 7, '🍵', '#ec4899', 'cold'],
   ['檸檬茶', 10, '🍋', '#65a30d'],
-  ['凍檸七', 10, '🥤', '#84cc16'],
-  ['凍檸樂', 10, '🥤', '#1f2937'],
+  ['凍檸七', 10, '🥤', '#84cc16', 'cold'],
+  ['凍檸樂', 10, '🥤', '#1f2937', 'cold'],
   ['黑豆漿', 10, '🥛', '#451a03'],
   ['白豆漿', 10, '🥛', '#fef3c7'],
 ];
+
+/** 飲品分類預設：冷熱皆可（POS 冷熱選擇 UI） */
+const DRINK_OPTION_GROUPS = [
+  {
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['熱', 0, 1], ['凍', 0, 0]],
+  },
+];
+
+/** 單品覆寫：僅熱／僅凍 */
+const DRINK_TEMP_OPTION_GROUPS = {
+  hot: [{
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['熱', 0, 1]],
+  }],
+  cold: [{
+    code: 'temperature', name: '冷熱選擇', is_multi: 0, required: 1,
+    items: [['凍', 0, 1]],
+  }],
+};
 
 const SOUP_OPTION_GROUPS = [
   {
     code: 'noodle', name: '麵類', is_multi: 0, required: 1,
     items: [
-      ['幼薯粉', 0, 1], ['粗薯粉', 0, 0], ['米線', 0, 0], ['上海麵', 0, 0],
+      ['米線', 0, 1], ['幼薯粉', 0, 0], ['粗薯粉', 0, 0], ['上海麵', 0, 0],
       ['淮山麵', 0, 0], ['米粉', 0, 0], ['烏冬', 2, 0], ['芽菜底', 0, 0],
     ],
   },
@@ -140,5 +161,6 @@ const TIME_SLOTS = [
 module.exports = {
   SOUP_PRODUCTS, DUMPLING_PRODUCTS, SNACK_PRODUCTS, DRINK_PRODUCTS,
   SOUP_OPTION_GROUPS, DUMPLING_OPTION_GROUPS, SNACK_OPTION_GROUPS, SNACK_SPECS,
+  DRINK_OPTION_GROUPS, DRINK_TEMP_OPTION_GROUPS,
   DRINK_SPECS, SOUP_SPECS, DUMPLING_SPECS, TIME_SLOTS,
 };

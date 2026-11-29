@@ -278,9 +278,9 @@ const TABLE_LABELS = {
     <div class="card p-6 max-w-3xl">
       <h2 class="font-extrabold text-lg mb-1">時段設定（飲品計價規則）</h2>
       <p class="text-sm text-gray-500 mb-4">
-        收銀台依當前時間自動套用：下午茶時段飲品免費；午/晚市熱飲免費、凍飲加價。時間格式 HH:MM（24 小時制）。
+        收銀台依當前時間自動套用：下午茶時段飲品免費；午/晚市熱飲免費、凍飲固定收加價金額（例如 +$3 即收 $3，非原價+$3）。時間格式 HH:MM（24 小時制）。
       </p>
-      <table class="w-full text-sm">
+      <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
         <thead>
           <tr class="text-left text-xs text-gray-400 border-b">
             <th class="py-2">時段名稱</th><th class="py-2">開始</th><th class="py-2">結束</th>
@@ -296,7 +296,11 @@ const TABLE_LABELS = {
             <td class="py-2 text-center"><input v-model="s.drink_all_free" type="checkbox" class="accent-brand-500" :true-value="1" :false-value="0" /></td>
             <td class="py-2 text-center"><input v-model="s.drink_hot_free" type="checkbox" class="accent-brand-500" :true-value="1" :false-value="0" /></td>
             <td class="py-2 pr-2"><input v-model.number="s.drink_cold_extra" type="number" min="0" class="input !py-1 !w-20" /></td>
-            <td class="py-2 text-right"><button class="btn-ghost btn-sm !text-red-500" @click="removeSlot(i)">刪除</button></td>
+            <td class="py-2 align-middle">
+              <div class="flex items-center justify-center">
+                <button class="btn-ghost btn-sm !text-red-500" @click="removeSlot(i)">刪除</button>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>

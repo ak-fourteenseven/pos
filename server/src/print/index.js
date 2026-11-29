@@ -3,10 +3,23 @@
  * OPEN_DRAWER_PRINTER_NAME — 列印並開錢箱
  * PRINTER_NAME — 僅列印
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const { listPrinters, submitBuffer } = require('./spooler');
-const { htmlToPdf, resolveChromePath } = require('./htmlToPdf');
+const { htmlToPdf, resolveChromePath, wrapHtmlDocument } = require('./htmlToPdf');
 const { openCashDrawer } = require('./drawer');
 const { getPrinterEnv, getConfiguredPrinters, resolveEnvPrinter } = require('./config');
+const { DATA_DIR } = require('../db');
+
+const RECEIPT_HTML_PATH = path.join(DATA_DIR, 'receipt.html');
+
+/** 每次列印覆寫同一份預覽檔（無論份數／次數，只保留最新一份）。 */
+function writeReceiptHtmlPreview(html, widthMm) {
+  const wrapped = wrapHtmlDocument(html, { widthMm });
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(RECEIPT_HTML_PATH, wrapped, 'utf8');
+  return RECEIPT_HTML_PATH;
+}
 
 /**
  * @param {object} job
@@ -37,8 +50,10 @@ async function printJob(job = {}) {
   const jobName = job.jobName || (job.role ? `POS-${job.role}` : 'POS-print');
   let printResult = null;
   let pdfBytes = 0;
+  let receiptHtmlPath = null;
 
   if (job.html != null && String(job.html).trim()) {
+    receiptHtmlPath = writeReceiptHtmlPreview(String(job.html), job.widthMm);
     const pdf = await htmlToPdf(String(job.html), { widthMm: job.widthMm });
     pdfBytes = pdf.length;
     if (simulate) {
@@ -61,6 +76,11 @@ async function printJob(job = {}) {
       printResult.pdfBytes = pdfBytes;
     }
   } else if (job.text != null && String(job.text).length) {
+    const escaped = String(job.text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    receiptHtmlPath = writeReceiptHtmlPreview(`<pre>${escaped}</pre>`, job.widthMm);
     const buf = Buffer.from(String(job.text), 'utf8');
     if (simulate) {
       printResult = {
@@ -106,6 +126,7 @@ async function printJob(job = {}) {
     simulate,
     openedDrawer: !!(drawer && !drawer.error),
     drawer,
+    receiptHtmlPath,
   };
 }
 
@@ -155,4 +176,5 @@ module.exports = {
   getConfiguredPrinters,
   resolveEnvPrinter,
   buildTestReceiptHtml,
+  RECEIPT_HTML_PATH,
 };

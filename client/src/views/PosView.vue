@@ -13,7 +13,7 @@ import DayEndModal from '../components/DayEndModal.vue';
 import DrinkModal from '../components/DrinkModal.vue';
 import KitchenTicketModal from '../components/KitchenTicketModal.vue';
 import {
-  fmtMoney, hexA, PAYMENT_META, QUICK_REMARKS, isPlatformPayment, paymentForTableArea,
+  fmtMoney, hexA, PAYMENT_META, QUICK_REMARKS, isPlatformPayment, displayOrderNo,
 } from '@shared/utils/format';
 import { currentSlot, modifiersSum, slotRuleText, specNames } from '@shared/utils/pricing';
 import { sendPrintJob, wrapReceiptHtml, escapeHtml } from '@shared/utils/print';
@@ -25,15 +25,12 @@ const pos = usePosStore();
 const toast = useToastStore();
 const router = useRouter();
 
-/** Keepta / foodpanda 桌：支付鎖定為平台方式，操作面板支付格不可點 */
-const paymentsLocked = computed(() => {
-  const t = catalog.tables.find((x) => Number(x.id) === Number(pos.tableId));
-  return !!paymentForTableArea(t?.area);
-});
-
 /* ---------------- 菜品區（套餐菜單） ---------------- */
 const activeCategory = ref('all');
 const keyword = ref('');
+/** 分類列：固定可見格數（含翻頁時扣 1 → 每頁 4 個分類）；「全部」與搜尋固定不參與分頁 */
+const CAT_CAPACITY = 5;
+const catPage = ref(0);
 
 const menuProducts = computed(() => {
   const list = [];
@@ -50,6 +47,8 @@ const products = computed(() => {
   if (kw) list = list.filter((p) => p.name.includes(kw));
   return list;
 });
+
+const menuCategories = computed(() => catalog.menu.categories || []);
 
 /* ---------------- 菜品／操作分頁網格 ---------------- */
 const actionPaneRef = ref(null);
@@ -99,12 +98,17 @@ const productEmptySlots = computed(() => {
   return Math.max(0, slots - pagedProducts.value.length);
 });
 
+/** 分類列分頁（「全部」固定；超過 CAT_CAPACITY 時末格為 ‹ ›） */
+const catPageMeta = computed(() => pageMeta(menuCategories.value.length, CAT_CAPACITY, catPage.value));
+const pagedCategories = computed(() =>
+  menuCategories.value.slice(catPageMeta.value.start, catPageMeta.value.end),
+);
+
 const paymentItems = computed(() =>
   (catalog.actionPayments || []).map((pm) => ({
     type: 'payment',
     id: `pay-${pm.id}`,
     pm,
-    disabled: paymentsLocked.value,
   })),
 );
 const opItems = computed(() => [
@@ -229,6 +233,7 @@ let gridObserver = null;
 watch([products, () => activeCategory.value, keyword], () => { productPage.value = 0; });
 watch(paymentItems, () => { payPage.value = 0; });
 watch(opItems, () => { opPage.value = 0; });
+watch(menuCategories, () => { catPage.value = 0; });
 
 /* ---------------- 時段（飲品計價） ---------------- */
 /** 每 10 秒更新一次時間戳，帶動時段重新計算（跨時段邊界即時切換） */
@@ -265,9 +270,12 @@ const splitForm = ref({ selectedIds: [], tableId: null });
 const priceModal = ref(false);
 const priceForm = ref({ price: 0 });
 const priceDigits = ref('');
+/** 開啟時有預設值：下一次數字鍵直接覆蓋（不必先按 C） */
+const priceDigitsFresh = ref(false);
 const guestsModal = ref(false);
 const guestsForm = ref({ count: 0 });
 const guestsDigits = ref('');
+const guestsDigitsFresh = ref(false);
 const cashPayModal = ref(false);
 const wizardProduct = ref(null);
 const drinkProduct = ref(null);
@@ -307,48 +315,61 @@ onMounted(async () => {
 });
 
 const receivedDigits = ref('');
+const receivedDigitsFresh = ref(false);
 const NUM_PAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
 
 watch(() => pos.paymentMethod, (m) => {
   if (m !== 'cash') {
     pos.setReceived(0);
     receivedDigits.value = '';
+    receivedDigitsFresh.value = false;
     cashPayModal.value = false;
   }
 });
 
-/** 通用數字鍵盤：寫入 digits ref，並回呼數值 */
-function applyNumPad(digitsRef, key, onValue, maxLen = 8) {
+/** 通用數字鍵盤：寫入 digits ref，並回呼數值；fresh 時首個數字鍵覆蓋預設 */
+function applyNumPad(digitsRef, key, onValue, maxLen = 8, freshRef) {
   let d = digitsRef.value;
-  if (key === 'C') d = '';
-  else if (key === '⌫') d = d.slice(0, -1);
-  else if (d.length < maxLen) d = d === '0' ? key : `${d}${key}`;
+  if (key === 'C') {
+    d = '';
+    if (freshRef) freshRef.value = false;
+  } else if (key === '⌫') {
+    d = d.slice(0, -1);
+    if (freshRef) freshRef.value = false;
+  } else if (freshRef?.value) {
+    d = key;
+    freshRef.value = false;
+  } else if (d.length < maxLen) {
+    d = d === '0' ? key : `${d}${key}`;
+  }
   digitsRef.value = d;
   onValue?.(Number(d) || 0);
 }
 
 function onPriceNumPad(key) {
-  applyNumPad(priceDigits, key, (v) => { priceForm.value.price = v; });
+  applyNumPad(priceDigits, key, (v) => { priceForm.value.price = v; }, 8, priceDigitsFresh);
 }
 
 function onGuestsNumPad(key) {
-  applyNumPad(guestsDigits, key, (v) => { guestsForm.value.count = v; }, 3);
+  applyNumPad(guestsDigits, key, (v) => { guestsForm.value.count = v; }, 3, guestsDigitsFresh);
 }
 
 function onCashNumPad(key) {
-  applyNumPad(receivedDigits, key, (v) => pos.setReceived(v));
+  applyNumPad(receivedDigits, key, (v) => pos.setReceived(v), 8, receivedDigitsFresh);
 }
 
 function addQuickAmount(v) {
   const next = Number(pos.received || 0) + v;
   pos.setReceived(next);
   receivedDigits.value = String(next);
+  receivedDigitsFresh.value = false;
 }
 
 function setExactAmount() {
   const exact = Number(pos.total) || 0;
   pos.setReceived(exact);
   receivedDigits.value = String(exact);
+  receivedDigitsFresh.value = true;
 }
 
 /* ---------------- 加菜 ---------------- */
@@ -357,14 +378,14 @@ function onProduct(p) {
     toast.error(`「${p.name}」已售罄`);
     return;
   }
+  // 飲品 → 凍熱/口味彈窗（優先於 steps；temperature 選項組不進向導）
+  if (Number(p.is_drink) === 1) {
+    drinkProduct.value = p;
+    return;
+  }
   // 套餐（湯底/湯餃/需口味的小食）→ 嚮導
   if (p.steps && p.steps.length) {
     wizardProduct.value = p;
-    return;
-  }
-  // 飲品 → 凍熱/口味彈窗
-  if (Number(p.is_drink) === 1) {
-    drinkProduct.value = p;
     return;
   }
   pos.addProduct(p);
@@ -515,6 +536,7 @@ function requestCheckout() {
   }
   if (pos.paymentMethod === 'cash') {
     receivedDigits.value = pos.received ? String(pos.received) : '';
+    receivedDigitsFresh.value = !!receivedDigits.value;
     if (!pos.received) pos.setReceived(0);
     cashPayModal.value = true;
     return;
@@ -554,7 +576,7 @@ function buildCustomerReceiptHtml() {
 
   const parts = [
     `<div class="center title">${escapeHtml(catalog.settings.store_name || '')}</div>`,
-    `<div class="center muted">${escapeHtml(pos.orderNo || '')}</div>`,
+    `<div class="center muted">${escapeHtml(displayOrderNo(pos.orderNo))}</div>`,
     pos.tableNumber
       ? `<div class="center muted">桌台 ${escapeHtml(pos.tableNumber)}${pos.guestCount > 0 ? ` · ${pos.guestCount}人` : ''}</div>`
       : '',
@@ -601,7 +623,7 @@ async function confirmCheckout() {
       || catalog.settings.printer_receipt;
     const openDrawer = pos.paymentMethod === 'cash';
     const receiptHtml = canPrint ? buildCustomerReceiptHtml() : null;
-    const receiptJobName = `receipt-${pos.orderNo || Date.now()}`;
+    const receiptJobName = `receipt-${displayOrderNo(pos.orderNo) || Date.now()}`;
     await pos.checkout();
     if (receiptHtml) {
       try {
@@ -616,6 +638,7 @@ async function confirmCheckout() {
         toast.error(`結賬完成，但列印失敗：${pe.message}`);
         checkoutPreview.value = false;
         receivedDigits.value = '';
+        receivedDigitsFresh.value = false;
         cashPayModal.value = false;
         await catalog.reloadTables();
         router.push('/tables');
@@ -624,6 +647,7 @@ async function confirmCheckout() {
     }
     checkoutPreview.value = false;
     receivedDigits.value = '';
+    receivedDigitsFresh.value = false;
     cashPayModal.value = false;
     await catalog.reloadTables();
     toast.success('結賬完成');
@@ -675,7 +699,7 @@ async function confirmSplit() {
     const newOrder = await pos.splitOrder(splitForm.value.selectedIds, splitForm.value.tableId);
     splitModal.value = false;
     await catalog.reloadTables();
-    toast.success(`已分單：${splitSelectedItems.value.length} 項分出至新訂單 ${newOrder.order_no || '（未下單）'}`);
+    toast.success(`已分單：${splitSelectedItems.value.length} 項分出至新訂單 ${newOrder.order_no ? displayOrderNo(newOrder.order_no) : '（未下單）'}`);
   } catch (e) {
     toast.error(e.message);
   }
@@ -790,6 +814,7 @@ function openPriceModal() {
   const p = Number(item.price) || 0;
   priceForm.value = { price: p };
   priceDigits.value = p ? String(p) : '';
+  priceDigitsFresh.value = !!priceDigits.value;
   priceModal.value = true;
 }
 async function applyPrice() {
@@ -831,6 +856,7 @@ function openGuestsModal() {
   const n = Math.max(0, Number(pos.guestCount) || 0);
   guestsForm.value = { count: n };
   guestsDigits.value = n ? String(n) : '';
+  guestsDigitsFresh.value = !!guestsDigits.value;
   guestsModal.value = true;
 }
 async function applyGuests() {
@@ -857,10 +883,12 @@ async function applyGuests() {
 }
 
 function paymentMeta(m) {
-  return PAYMENT_META[m] || { label: m, icon: '💰' };
+  if (PAYMENT_META[m]) return PAYMENT_META[m];
+  const pm = catalog.payments.find((p) => p.code === m);
+  return { label: pm?.name || m, icon: '💰' };
 }
 
-/** 單號縮短顯示：POS20261121-0002 → #0002；下單送廚後才顯示 */
+/** 單號縮短顯示：20261121-0002 → #0002；下單送廚後才顯示 */
 function shortOrderNo(no) {
   if (!no) return '';
   const m = String(no).match(/-(\d+)$/);
@@ -894,7 +922,7 @@ const kitchenStatusChip = computed(() => {
 });
 
 const cashShort = computed(() => pos.paymentMethod === 'cash' && pos.received > 0 && pos.received < pos.total);
-const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || paymentsLocked.value);
+const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod));
 </script>
 
 <template>
@@ -942,8 +970,8 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
         <span v-if="catalog.serviceRate > 0" class="chip !gap-1.5 !px-2.5 xl:!px-3 !py-1 !text-xs xl:!text-[13px] bg-amber-100 text-amber-700 hidden xl:inline-flex"><span class="ico">💁</span>服務費 {{ catalog.serviceRate }}%</span>
       </div>
 
-      <!-- 分類 -->
-      <div class="bg-white border-b border-gray-200 px-2 xl:px-4 py-2 flex gap-2 overflow-x-auto shrink-0">
+      <!-- 分類：無橫向捲動；超過可見格數時以 ‹ › 翻頁（同菜品網格） -->
+      <div class="bg-white border-b border-gray-200 px-2 xl:px-4 py-2 flex gap-2 items-center overflow-hidden shrink-0">
         <button
           class="btn btn-sm shrink-0"
           :class="activeCategory === 'all' ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-600'"
@@ -952,14 +980,33 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
           全部
         </button>
         <button
-          v-for="c in catalog.menu.categories"
+          v-for="c in pagedCategories"
           :key="c.id"
-          class="btn btn-sm shrink-0"
+          class="btn btn-sm shrink-0 max-w-[9.5rem] truncate"
           :class="activeCategory === c.id ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-600'"
+          :title="`${c.name}（${c.products.length}）`"
           @click="activeCategory = c.id"
         >
           {{ c.name }}（{{ c.products.length }}）
         </button>
+        <div
+          v-if="catPageMeta.needsPager"
+          class="shrink-0 h-8 rounded-lg border-2 border-gray-200 bg-white overflow-hidden flex"
+        >
+          <button
+            type="button"
+            class="w-8 font-extrabold text-base text-gray-600 transition hover:bg-brand-50 hover:text-brand-600 disabled:text-gray-300 disabled:hover:bg-transparent"
+            :disabled="!catPageMeta.canPrev"
+            @click="catPage = Math.max(0, catPage - 1)"
+          >‹</button>
+          <div class="w-px self-stretch bg-gray-200" />
+          <button
+            type="button"
+            class="w-8 font-extrabold text-base text-gray-600 transition hover:bg-brand-50 hover:text-brand-600 disabled:text-gray-300 disabled:hover:bg-transparent"
+            :disabled="!catPageMeta.canNext"
+            @click="catPage += 1"
+          >›</button>
+        </div>
         <div class="flex-1 min-w-2" />
         <input v-model="keyword" class="input !w-28 xl:!w-44 !py-1 shrink-0" placeholder="搜尋…" />
       </div>
@@ -1128,13 +1175,11 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
               type="button"
               class="rounded-xl border-2 text-center transition flex flex-col items-center justify-center gap-0.5 px-1 overflow-hidden box-border"
               :class="[
-                item.disabled ? 'opacity-40 cursor-not-allowed' : 'active:scale-95',
-                !item.disabled && pos.paymentMethod === item.pm.code
+                'active:scale-95 hover:border-brand-300',
+                pos.paymentMethod === item.pm.code
                   ? 'border-brand-500 bg-brand-50'
                   : 'border-gray-200',
-                !item.disabled ? 'hover:border-brand-300' : '',
               ]"
-              :disabled="item.disabled"
               :style="{ width: `${actionCellSize}px`, height: `${actionCellSize}px` }"
               @click="onActionClick(item)"
             >
@@ -1438,7 +1483,7 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
         桌台 <b>{{ pos.tableNumber || '—' }}</b> 尚未下單，確定清台？購物車內容將清除，桌台恢復空閒。
       </p>
       <p v-else class="text-sm text-gray-600">
-        確定作廢訂單 <b>{{ pos.orderNo }}</b>（桌台 {{ pos.tableNumber }}）？作廢後桌台將恢復空閒，此操作無法復原。
+        確定作廢訂單 <b>{{ displayOrderNo(pos.orderNo) }}</b>（桌台 {{ pos.tableNumber }}）？作廢後桌台將恢復空閒，此操作無法復原。
       </p>
       <template #footer>
         <button class="btn-ghost" @click="voidModal = false">取消</button>
@@ -1691,7 +1736,7 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
         <div class="text-center space-y-1 pb-3 border-b border-dashed border-gray-200">
           <div class="font-extrabold text-lg">{{ catalog.settings.store_name }}</div>
           <div class="text-xs text-gray-400">
-            <template v-if="pos.orderNo">{{ pos.orderNo }} · </template>預覽
+            <template v-if="pos.orderNo">{{ displayOrderNo(pos.orderNo) }} · </template>預覽
           </div>
           <div v-if="pos.tableNumber" class="text-xs text-gray-400">
             桌台 {{ pos.tableNumber }}<template v-if="pos.guestCount > 0"> · {{ pos.guestCount }}人</template>
@@ -1727,7 +1772,7 @@ const isPlatformPay = computed(() => isPlatformPayment(pos.paymentMethod) || pay
         <div class="text-center space-y-1 pb-3 border-b border-dashed border-gray-200">
           <div class="font-extrabold">【廚房單】</div>
           <div class="text-xs text-gray-400">
-            <template v-if="pos.orderNo">{{ pos.orderNo }} · </template>
+            <template v-if="pos.orderNo">{{ displayOrderNo(pos.orderNo) }} · </template>
             <template v-if="pos.tableNumber">桌台 {{ pos.tableNumber }} · </template>
             預覽
           </div>

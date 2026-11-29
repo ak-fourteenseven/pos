@@ -94,7 +94,7 @@ export const usePosStore = defineStore('pos', {
       const id = typeof itemOrId === 'object' ? itemOrId.id : itemOrId;
       return String(this.selectedItemId) === String(id);
     },
-    /** 依桌台區域套用預設支付（Keepta / foodpanda）；大廳等維持現金 */
+    /** 依桌台區域套用預設支付（Keeta / Food Panda）；大廳等維持現金 */
     applyPaymentForTable(tableId) {
       if (!tableId) return;
       const t = useCatalogStore().tables.find((x) => Number(x.id) === Number(tableId));
@@ -280,14 +280,6 @@ export const usePosStore = defineStore('pos', {
       this.discountLabel = label;
     },
     setPayment(method) {
-      // 外賣桌區鎖定平台支付，不接受操作面板切換
-      const t = useCatalogStore().tables.find((x) => Number(x.id) === Number(this.tableId));
-      const platform = paymentForTableArea(t?.area);
-      if (platform) {
-        this.paymentMethod = platform;
-        this.received = 0;
-        return;
-      }
       this.paymentMethod = method;
       if (method !== 'cash') this.received = 0;
     },
@@ -361,10 +353,7 @@ export const usePosStore = defineStore('pos', {
           this.syncSelection();
         }
       }
-      // 外賣桌區強制平台支付（與後端覆寫一致）
-      const t = useCatalogStore().tables.find((x) => Number(x.id) === Number(this.tableId));
-      const platformPay = paymentForTableArea(t?.area);
-      const method = platformPay || this.paymentMethod;
+      const method = this.paymentMethod;
       if (method === 'cash' && Number(this.received || 0) < this.total) {
         throw new Error(`收現金額不足（應收 ${this.total}）`);
       }

@@ -1,7 +1,15 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import Modal from '@shared/components/Modal.vue';
-import { DRINK_PREFS, drinkPrice, normalizeSpecEntries, slotRuleText, specPriceSum } from '@shared/utils/pricing';
+import {
+  DRINK_PREFS,
+  defaultDrinkTemperature,
+  drinkPrice,
+  drinkTemperatures,
+  normalizeSpecEntries,
+  slotRuleText,
+  specPriceSum,
+} from '@shared/utils/pricing';
 import { fmtMoney } from '@shared/utils/format';
 
 const props = defineProps({
@@ -27,7 +35,7 @@ const drink = ref(null); // { product_id, name, base_price, temperature, prefere
 const qty = ref(1);
 const toppingPage = ref(0); // 分頁（0 起，配料／飲品共用頁碼）
 const TOPPING_PAGE_SIZE = 18; // 配料每頁 18 項
-const DRINK_PAGE_SIZE = 5; // 飲品每頁 5 項
+const DRINK_PAGE_SIZE = 9; // 飲品每頁 9 項（3×3）；預留冷熱／口味 dock，避免捲動
 
 const steps = computed(() => (props.product && props.product.steps) || []);
 const skipCode = computed(() => props.product?.skip_group || null);
@@ -36,7 +44,7 @@ const visibleSteps = computed(() => steps.value.filter((s) => s.code !== skipCod
 const currentStep = computed(() => visibleSteps.value[stepIdx.value] || null);
 const isLast = computed(() => stepIdx.value >= visibleSteps.value.length - 1);
 
-/** 分頁：配料（topping）與飲品（drink）步驟每頁 18 項，其餘步驟全部顯示 */
+/** 分頁：配料每頁 18、飲品每頁 9（預留 footer dock），其餘步驟全部顯示 */
 const isTopping = computed(() => currentStep.value?.code === 'topping');
 const isDrinkStep = computed(() => currentStep.value?.code === 'drink');
 const pagedItems = computed(() => {
@@ -129,23 +137,32 @@ function isSpecSelected(spec) {
   return selectedSpecs.value.some((x) => (x.id ?? x.name) === key);
 }
 
-/** 選擇飲品（含凍/熱與口味） */
+/** 選擇飲品（含凍/熱與口味；冷熱可選項由 temperature 選項組決定） */
 function selectDrink(p) {
   if (drink.value && drink.value.product_id === p.id) {
     drink.value = null;
     return;
   }
+  const allowed = drinkTemperatures(p);
   drink.value = {
     product_id: p.id,
     name: p.name,
     base_price: Number(p.price),
-    temperature: 'HOT',
+    temperature: defaultDrinkTemperature(p),
+    allowed_temperatures: allowed,
     preferences: [],
     resolved_specs: normalizeSpecEntries(p.resolved_specs || []),
   };
 }
 function setTemp(t) {
-  if (drink.value) drink.value.temperature = t;
+  if (!drink.value) return;
+  if (drink.value.allowed_temperatures && !drink.value.allowed_temperatures.includes(t)) return;
+  drink.value.temperature = t;
+}
+function drinkAllowsTemp(t) {
+  if (!drink.value) return true;
+  const allowed = drink.value.allowed_temperatures || ['HOT', 'COLD'];
+  return allowed.includes(t);
 }
 function drinkPrefOptions() {
   if (!drink.value) return [];
@@ -172,6 +189,13 @@ const drinkCalc = computed(() => {
   const prefExtra = base.price === 0 ? 0 : specPriceSum(drink.value.preferences);
   return { ...base, price: base.price + prefExtra };
 });
+
+/** 飲品格預覽加價：依當前冷熱（未選時預設熱）套用時段規則，樣式同加料 +$X */
+function drinkAddDisplay(d) {
+  const calc = drinkPrice(Number(d.price) || 0, drink.value?.temperature || 'HOT', props.slot);
+  if (calc.free || calc.price === 0) return { text: '免費', free: true };
+  return { text: `+${fmtMoney(calc.price, props.currency)}`, free: false };
+}
 
 const modifiersSum = computed(() => {
   let sum = 0;
@@ -311,59 +335,80 @@ const stepLabel = computed(() => {
         </div>
       </div>
 
-      <!-- 飲品步驟 -->
+      <!-- 飲品步驟：3×3 網格 + 固定高度 dock（預留空間，選取不撐高、不捲動） -->
       <div v-else-if="currentStep && currentStep.code === 'drink'">
         <div class="flex items-center justify-between mb-2">
           <span class="label !mb-0">選擇飲品（跟餐）</span>
           <span class="chip bg-amber-100 text-amber-700">{{ slotRuleText(slot) }}</span>
         </div>
-        <div class="space-y-2">
-          <div v-for="d in pagedDrinks" :key="d.id" class="rounded-xl border-2 p-3 transition" :class="drink && drink.product_id === d.id ? 'border-brand-500 bg-brand-50' : 'border-gray-200'">
-            <button class="w-full flex items-center gap-2 text-left" @click="selectDrink(d)">
-              <span class="text-xl">{{ d.emoji }}</span>
-              <span class="font-bold flex-1">{{ d.name }}</span>
-              <span class="text-sm font-bold text-gray-500">原價 {{ fmtMoney(d.price, currency) }}</span>
-              <span v-if="drink && drink.product_id === d.id" class="chip bg-brand-500 text-white">已選</span>
-            </button>
-            <div v-if="drink && drink.product_id === d.id" class="mt-3 space-y-3">
-              <div class="flex items-center gap-2">
-                <span class="text-xs font-bold text-gray-500">冷熱</span>
-                <button class="btn btn-sm" :class="drink.temperature === 'HOT' ? 'bg-brand-500 text-white' : 'bg-white border border-gray-300'" @click="setTemp('HOT')">🔥 熱飲</button>
-                <button class="btn btn-sm" :class="drink.temperature === 'COLD' ? 'bg-brand-500 text-white' : 'bg-white border border-gray-300'" @click="setTemp('COLD')">🧊 凍飲</button>
-                <div class="flex-1" />
-                <span class="text-sm font-extrabold" :class="drinkCalc && drinkCalc.free ? 'text-emerald-500' : 'text-brand-600'">
-                  {{ drinkCalc ? (drinkCalc.free ? '免費' : fmtMoney(drinkCalc.price, currency)) : '' }}
-                  <span class="text-xs font-normal text-gray-400 ml-1">{{ drinkCalc ? drinkCalc.label : '' }}</span>
-                </span>
-              </div>
-              <div v-if="drinkPrefOptions().length">
-                <div class="text-xs font-bold text-gray-500 mb-1.5">口味（選填）</div>
-                <div class="flex flex-wrap gap-1.5">
-                  <button
-                    v-for="tag in drinkPrefOptions()"
-                    :key="tag.id || tag.name"
-                    type="button"
-                    class="chip border transition"
-                    :class="isPrefSelected(tag) ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-500 border-gray-300'"
-                    @click="togglePref(tag)"
-                  >
-                    {{ tag.name }}
-                    <span v-if="Number(tag.price_diff)" class="text-[10px] ml-0.5">
-                      {{ Number(tag.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(tag.price_diff, currency) }}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <button
+            v-for="d in pagedDrinks"
+            :key="d.id"
+            type="button"
+            class="rounded-xl border-2 py-2.5 px-3 text-sm font-bold transition text-left"
+            :class="drink && drink.product_id === d.id ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-gray-200 hover:border-gray-300'"
+            @click="selectDrink(d)"
+          >
+            <span class="mr-1">{{ d.emoji }}</span>{{ d.name }}
+            <span
+              class="text-xs font-normal ml-1"
+              :class="drinkAddDisplay(d).free ? 'text-emerald-500' : 'text-brand-500'"
+            >{{ drinkAddDisplay(d).text }}</span>
+          </button>
         </div>
-        <!-- 飲品分頁控制（每頁 18 項） -->
-        <div v-if="showPaging" class="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
+        <div v-if="showPaging" class="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">
           <button class="btn-ghost !px-5 !py-2.5 !text-base" :disabled="toppingPage === 0" @click="prevPage">◀ 上一頁</button>
           <span class="text-sm font-bold text-gray-500">第 {{ toppingPage + 1 }} / {{ pageCount }} 頁</span>
           <button class="btn-ghost !px-5 !py-2.5 !text-base" :disabled="toppingPage >= pageCount - 1" @click="nextPage">下一頁 ▶</button>
         </div>
-        <p class="text-xs text-gray-400 mt-2">不選飲品可直接進入下一步（部分套餐飲品為選填）。</p>
+
+        <!-- 冷熱／口味 dock（取代提示文字；未選時禁用） -->
+        <div
+          class="mt-2 rounded-xl border-2 p-2.5 space-y-2"
+          :class="drink ? 'border-brand-200 bg-brand-50/60' : 'border-dashed border-gray-200 bg-gray-50/80'"
+        >
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold text-gray-500 shrink-0">{{ drink ? `已選：${drink.name}` : '冷熱／口味' }}</span>
+            <button
+              v-if="drinkAllowsTemp('HOT')"
+              type="button"
+              class="btn btn-sm"
+              :disabled="!drink"
+              :class="drink && drink.temperature === 'HOT' ? 'bg-brand-500 text-white' : 'bg-white border border-gray-300'"
+              @click="setTemp('HOT')"
+            >🔥 熱</button>
+            <button
+              v-if="drinkAllowsTemp('COLD')"
+              type="button"
+              class="btn btn-sm"
+              :disabled="!drink"
+              :class="drink && drink.temperature === 'COLD' ? 'bg-brand-500 text-white' : 'bg-white border border-gray-300'"
+              @click="setTemp('COLD')"
+            >🧊 凍</button>
+            <div class="flex-1" />
+            <span v-if="drink && drinkCalc" class="text-sm font-extrabold" :class="drinkCalc.free ? 'text-emerald-500' : 'text-brand-600'">
+              {{ drinkCalc.free ? '免費' : fmtMoney(drinkCalc.price, currency) }}
+            </span>
+            <span v-else class="text-xs text-gray-400">選填 · 可不選飲品</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5" :class="{ 'opacity-40 pointer-events-none': !drink }">
+            <button
+              v-for="tag in (drink ? drinkPrefOptions() : DRINK_PREFS.map((name) => ({ name, price_diff: 0 })))"
+              :key="tag.id || tag.name"
+              type="button"
+              class="chip border transition"
+              :disabled="!drink"
+              :class="drink && isPrefSelected(tag) ? 'bg-brand-500 text-white border-brand-500' : 'bg-white text-gray-500 border-gray-300'"
+              @click="togglePref(tag)"
+            >
+              {{ tag.name }}
+              <span v-if="Number(tag.price_diff)" class="text-[10px] ml-0.5">
+                {{ Number(tag.price_diff) > 0 ? '+' : '' }}{{ fmtMoney(tag.price_diff, currency) }}
+              </span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- 底部匯總 -->

@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia';
 import { api } from '../api';
-import { isPlatformPayment } from '../utils/format';
 
 /** 門店基礎資料：分類 / 菜品 / 桌台 / 支付方式 / 設定 / 套餐菜單 / 時段 */
 export const useCatalogStore = defineStore('catalog', {
@@ -17,9 +16,9 @@ export const useCatalogStore = defineStore('catalog', {
   getters: {
     availableProducts: (s) => s.products.filter((p) => Number(p.is_available) === 1),
     enabledPayments: (s) => s.payments.filter((p) => Number(p.is_enabled) === 1),
-    /** 收銀台操作面板：排除外賣平台預設支付 */
+    /** 收銀台操作面板：已啟用且 show */
     actionPayments: (s) => s.payments.filter(
-      (p) => Number(p.is_enabled) === 1 && !isPlatformPayment(p.code),
+      (p) => Number(p.is_enabled) === 1 && Number(p.show) === 1,
     ),
     serviceRate: (s) => Number(s.settings.service_fee_rate || 0),
     currency: (s) => s.settings.currency || 'NT$',
@@ -47,6 +46,9 @@ export const useCatalogStore = defineStore('catalog', {
     },
     async reloadTables() {
       this.tables = await api.get('/tables');
+    },
+    async reloadPayments() {
+      this.payments = await api.get('/payment-methods');
     },
     async reloadTimeSlots() {
       this.timeSlots = await api.get('/time-slots');

@@ -95,14 +95,14 @@ async function remove(s) {
     </div>
 
     <div class="card overflow-x-auto">
-      <table class="w-full text-sm">
+      <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
         <thead>
           <tr class="text-left text-xs text-gray-400 border-b bg-gray-50">
             <th class="py-2.5 px-4">帳號</th>
             <th class="py-2.5 px-4">姓名</th>
             <th class="py-2.5 px-4">角色</th>
             <th class="py-2.5 px-4 text-center">狀態</th>
-            <th class="py-2.5 px-4 text-right">操作</th>
+            <th class="py-2.5 px-4 text-center">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -123,10 +123,12 @@ async function remove(s) {
                 {{ Number(s.is_active) === 1 ? '啟用' : '停用' }}
               </button>
             </td>
-            <td class="py-2.5 px-4 text-right whitespace-nowrap">
-              <button class="btn-ghost btn-sm" @click="openForm(s)">編輯</button>
-              <button class="btn-ghost btn-sm" @click="resetPwd(s)">重設密碼</button>
-              <button class="btn-ghost btn-sm !text-red-500" @click="remove(s)">刪除</button>
+            <td class="py-2.5 px-4 align-middle">
+              <div class="flex items-center justify-center gap-1 flex-wrap">
+                <button class="btn-ghost btn-sm" @click="openForm(s)">編輯</button>
+                <button class="btn-ghost btn-sm" @click="resetPwd(s)">重設密碼</button>
+                <button class="btn-ghost btn-sm !text-red-500" @click="remove(s)">刪除</button>
+              </div>
             </td>
           </tr>
         </tbody>
