@@ -1,6 +1,6 @@
 ---
 description: POS UI constraints — fixed viewport, no scroll, pagination
-globs: client/src/layouts/PosLayout.vue,client/src/views/PosView.vue,client/src/views/TablesView.vue,client/src/stores/pos.js,client/src/components/ComboWizard.vue,client/src/components/DrinkModal.vue,client/src/components/KitchenTicketModal.vue,client/src/components/DayEndModal.vue
+globs: client/src/layouts/PosLayout.vue,client/src/views/PosView.vue,client/src/views/TablesView.vue,client/src/views/TodayOrdersView.vue,client/src/stores/pos.js,client/src/components/ComboWizard.vue,client/src/components/DrinkModal.vue,client/src/components/KitchenTicketModal.vue,client/src/components/DayEndModal.vue
 alwaysApply: false
 ---
 

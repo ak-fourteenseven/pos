@@ -31,6 +31,13 @@ const routes = [
     ],
   },
   {
+    path: '/orders',
+    component: () => import('../layouts/PosLayout.vue'),
+    children: [
+      { path: '', name: 'orders', component: () => import('../views/TodayOrdersView.vue'), meta: { title: '今日訂單', icon: '📋' } },
+    ],
+  },
+  {
     path: '/admin',
     component: () => import('../layouts/AdminLayout.vue'),
     meta: { requiresManager: true },

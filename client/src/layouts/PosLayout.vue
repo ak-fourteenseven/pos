@@ -1,15 +1,10 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { api } from '@shared/api';
 import { useAuthStore } from '@shared/stores/auth';
 import { useCatalogStore } from '@shared/stores/catalog';
 import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useToastStore } from '@shared/stores/toast';
-import { usePosStore } from '../stores/pos';
-import Modal from '@shared/components/Modal.vue';
-import { fmtMoney, fmtTime, PAYMENT_META, ORDER_STATUS, today, displayOrderNo } from '@shared/utils/format';
-import { specNames } from '@shared/utils/pricing';
 
 const route = useRoute();
 const router = useRouter();
@@ -17,116 +12,12 @@ const auth = useAuthStore();
 const catalog = useCatalogStore();
 const businessDay = useBusinessDayStore();
 const toast = useToastStore();
-const pos = usePosStore();
 
-/** 前台收银只保留收银台与桌台视图 */
 const navFront = [
   { path: '/pos', title: '收銀台', icon: '🧾' },
   { path: '/tables', title: '桌台視圖', icon: '🪑' },
+  { path: '/orders', title: '今日訂單', icon: '📋' },
 ];
-
-/* ---------------- 今日訂單 ---------------- */
-const ordersModal = ref(false);
-const todayOrders = ref([]);
-const ordersDetail = ref(null);
-const refundModal = ref(false);
-const refundTarget = ref(null);
-const refundReason = ref('');
-
-async function openOrders() {
-  try {
-    const bd = businessDay.current?.business_date || today();
-    todayOrders.value = await api.get(`/orders?business_date=${bd}&limit=100`);
-    ordersDetail.value = null;
-    ordersModal.value = true;
-  } catch (e) {
-    toast.error(e.message);
-  }
-}
-async function showOrderDetail(o) {
-  if (ordersDetail.value && ordersDetail.value.id === o.id) {
-    ordersDetail.value = null;
-    return;
-  }
-  try {
-    ordersDetail.value = await api.get(`/orders/${o.id}`);
-  } catch (e) {
-    toast.error(e.message);
-  }
-}
-async function continueOrder(o) {
-  try {
-    const full = await api.get(`/orders/${o.id}`);
-    pos.bindOrder(full, o.table_number || '');
-    ordersModal.value = false;
-    router.push('/pos');
-    toast.success(full.order_no ? `已載入訂單 ${displayOrderNo(full.order_no)}` : '已載入桌台點餐（尚未下單）');
-  } catch (e) {
-    toast.error(e.message);
-  }
-}
-async function voidOrderRow(o) {
-  const isDraft = !o.order_no;
-  const msg = isDraft
-    ? `訂單尚未下單${o.table_number ? `（桌台 ${o.table_number}）` : ''}，確定清台？購物車內容將清除。`
-    : `確定作廢訂單 ${displayOrderNo(o.order_no)}？此操作無法復原。`;
-  if (!confirm(msg)) return;
-  try {
-    const res = await api.post(`/orders/${o.id}/void`);
-    const bd = businessDay.current?.business_date || today();
-    todayOrders.value = await api.get(`/orders?business_date=${bd}&limit=100`);
-    ordersDetail.value = null;
-    if (pos.orderId && Number(pos.orderId) === Number(o.id)) pos.reset();
-    await catalog.reloadTables();
-    toast.success(res?.abandoned ? '已清台' : '訂單已作廢');
-  } catch (e) {
-    toast.error(e.message);
-  }
-}
-function openRefund(o) {
-  refundTarget.value = o;
-  refundReason.value = '';
-  refundModal.value = true;
-}
-async function confirmRefund() {
-  if (!refundTarget.value) return;
-  try {
-    const res = await api.post(`/orders/${refundTarget.value.id}/refund`, { reason: refundReason.value });
-    refundModal.value = false;
-    const bd = businessDay.current?.business_date || today();
-    todayOrders.value = await api.get(`/orders?business_date=${bd}&limit=100`);
-    ordersDetail.value = null;
-    toast.success(`已退款 ${fmtMoney(res.refunded_amount, catalog.currency)}`);
-  } catch (e) {
-    toast.error(e.message);
-  }
-}
-
-function paymentMeta(m) {
-  return PAYMENT_META[m] || { label: m, icon: '💰' };
-}
-
-/** 套餐選項明細文字 */
-function optionLines(item) {
-  let o = item.options;
-  if (!o) return [];
-  if (typeof o === 'string') { try { o = JSON.parse(o); } catch { return []; } }
-  const lines = [];
-  if (o.noodle) lines.push(`麵: ${o.noodle.name}`);
-  if (o.spiciness) lines.push(`辣度: ${o.spiciness.name}`);
-  if (o.filling) lines.push(`餡料: ${o.filling.name}`);
-  if (o.flavor) lines.push(`口味: ${o.flavor.name}`);
-  if (o.specs && o.specs.length) lines.push(`規格: ${o.specs.map((t) => t.name).join('、')}`);
-  if (o.toppings && o.toppings.length) lines.push(`加料: ${o.toppings.map((t) => t.name).join('、')}`);
-  if (o.drink) {
-    const t = o.drink.temperature === 'HOT' ? '熱' : '凍';
-    const names = specNames(o.drink.preferences);
-    const prefs = names.length ? `, ${names.join('、')}` : '';
-    const price = Number(o.drink.final_price) === 0 ? '免費' : fmtMoney(o.drink.final_price, catalog.currency);
-    lines.push(`飲品: ${o.drink.name}(${t}${prefs}) ${price}`);
-  }
-  return lines;
-}
 
 onMounted(async () => {
   try {
@@ -176,14 +67,6 @@ const pageTitle = computed(() => route.meta.title || '');
           <span class="ico">{{ n.icon }}</span>
           <span class="hidden xl:inline">{{ n.title }}</span>
         </router-link>
-        <button
-          title="今日訂單"
-          class="flex items-center justify-center xl:justify-start gap-3 mx-1.5 xl:mx-2 px-2 xl:px-3 py-2.5 rounded-lg text-sm font-bold transition hover:bg-gray-800 text-left w-[calc(100%-0.75rem)] xl:w-auto"
-          @click="openOrders"
-        >
-          <span class="ico">📋</span>
-          <span class="hidden xl:inline">今日訂單</span>
-        </button>
       </nav>
 
       <div class="px-2 xl:px-5 py-3 border-t border-gray-800">
@@ -220,65 +103,5 @@ const pageTitle = computed(() => route.meta.title || '');
         <router-view />
       </main>
     </div>
-
-    <!-- ============ 今日訂單 ============ -->
-    <Modal v-model="ordersModal" title="今日訂單" width="max-w-2xl">
-      <div class="space-y-2">
-        <div
-          v-for="o in todayOrders"
-          :key="o.id"
-          class="rounded-xl border border-gray-200 overflow-hidden"
-        >
-          <button class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 text-left" @click="showOrderDetail(o)">
-            <span class="chip" :class="ORDER_STATUS[o.status]?.cls">{{ ORDER_STATUS[o.status]?.label }}</span>
-            <span class="font-bold text-sm">{{ o.order_no ? displayOrderNo(o.order_no) : '未下單' }}</span>
-            <span class="text-xs text-gray-400">{{ fmtTime(o.created_at) }}</span>
-            <span class="text-xs text-gray-400">{{ o.table_number ? `桌台 ${o.table_number}` : '快餐' }}</span>
-            <div class="flex-1" />
-            <span class="font-extrabold text-brand-600">{{ fmtMoney(o.pay_amount || o.total_amount, catalog.currency) }}</span>
-          </button>
-          <div v-if="ordersDetail && ordersDetail.id === o.id" class="border-t border-gray-100 bg-gray-50 px-4 py-3 space-y-2">
-            <div v-for="it in ordersDetail.items" :key="it.id" class="text-sm">
-              <div class="flex justify-between">
-                <span>{{ it.product_name }}<span v-if="it.spec">[{{ it.spec }}]</span> ×{{ it.quantity }}<span v-if="it.remark" class="text-gray-400">（{{ it.remark }}）</span></span>
-                <span class="text-gray-500">{{ fmtMoney(it.price * it.quantity, catalog.currency) }}</span>
-              </div>
-              <div v-for="(line, i) in optionLines(it)" :key="i" class="text-xs text-gray-400 pl-2">{{ line }}</div>
-            </div>
-            <div class="flex justify-between text-sm pt-1 border-t border-gray-200">
-              <span class="text-gray-500">支付：{{ paymentMeta(ordersDetail.payment_method).label || '—' }}</span>
-              <span class="font-bold">合計 {{ fmtMoney(ordersDetail.pay_amount || ordersDetail.total_amount, catalog.currency) }}</span>
-            </div>
-            <div v-if="ordersDetail.refunded_at" class="text-xs text-orange-500 bg-orange-50 rounded-lg px-3 py-2">
-              已退款 {{ fmtTime(ordersDetail.refunded_at) }}{{ ordersDetail.refund_reason ? ` · ${ordersDetail.refund_reason}` : '' }}
-            </div>
-            <div class="flex gap-2 pt-1">
-              <button v-if="o.status === 'open' && o.table_id" class="btn-primary btn-sm" @click="continueOrder(o)">繼續點餐</button>
-              <button v-if="o.status === 'open'" class="btn-ghost btn-sm !text-red-500" @click="voidOrderRow(o)">{{ o.order_no ? '作廢' : '清台' }}</button>
-              <button v-if="o.status === 'completed' && auth.isManager" class="btn-ghost btn-sm !text-orange-500" @click="openRefund(o)">退款</button>
-            </div>
-          </div>
-        </div>
-        <div v-if="!todayOrders.length" class="text-center text-gray-300 py-8">今日尚無訂單</div>
-      </div>
-    </Modal>
-
-    <!-- ============ 退款確認 ============ -->
-    <Modal v-model="refundModal" title="退款確認" width="max-w-sm">
-      <div class="space-y-3">
-        <p class="text-sm text-gray-600">
-          確定對訂單 <b>{{ displayOrderNo(refundTarget?.order_no) }}</b> 進行退款？
-          退款金額 <b class="text-orange-600">{{ fmtMoney(refundTarget?.pay_amount || 0, catalog.currency) }}</b>。
-        </p>
-        <div>
-          <div class="label">退款原因（選填）</div>
-          <input v-model="refundReason" class="input" placeholder="如：菜品品質問題、重複結帳…" />
-        </div>
-      </div>
-      <template #footer>
-        <button class="btn-ghost" @click="refundModal = false">取消</button>
-        <button class="btn-danger" @click="confirmRefund">確認退款</button>
-      </template>
-    </Modal>
   </div>
 </template>

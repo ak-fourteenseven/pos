@@ -1663,8 +1663,17 @@ function businessDaySummary(db, day) {
 app.get('/api/business-days', (req, res) => {
   const db = getDb();
   const limit = Math.min(200, Number(req.query.limit) || 60);
-  ok(res, db.prepare(`SELECT b.*, st.name AS cashier_name FROM business_days b
-    LEFT JOIN staff st ON st.id = b.cashier_id ORDER BY b.id DESC LIMIT ?`).all(limit));
+  const businessDate = req.query.business_date ? String(req.query.business_date).slice(0, 10) : '';
+  let sql = `SELECT b.*, st.name AS cashier_name FROM business_days b
+    LEFT JOIN staff st ON st.id = b.cashier_id`;
+  const args = [];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+    sql += ' WHERE b.business_date = ?';
+    args.push(businessDate);
+  }
+  sql += ' ORDER BY b.id DESC LIMIT ?';
+  args.push(limit);
+  ok(res, db.prepare(sql).all(...args));
 });
 app.get('/api/business-days/current', (req, res) => {
   const db = getDb();
@@ -1703,7 +1712,8 @@ app.post('/api/business-days/open', (req, res) => {
 });
 app.get('/api/business-days/:id/summary', (req, res) => {
   const db = getDb();
-  const day = db.prepare('SELECT * FROM business_days WHERE id = ?').get(req.params.id);
+  const day = db.prepare(`SELECT b.*, st.name AS cashier_name FROM business_days b
+    LEFT JOIN staff st ON st.id = b.cashier_id WHERE b.id = ?`).get(req.params.id);
   if (!day) return fail(res, '營業日不存在', 404);
   if (day.cashier_id !== req.user.id && req.user.role !== 'manager') {
     return fail(res, '無權查看此營業日', 403);

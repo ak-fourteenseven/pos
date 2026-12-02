@@ -6,7 +6,8 @@ import { useCatalogStore } from '@shared/stores/catalog';
 import { useAuthStore } from '@shared/stores/auth';
 import { useToastStore } from '@shared/stores/toast';
 import { fmtMoney, PAYMENT_META } from '@shared/utils/format';
-import { sendPrintJob, wrapReceiptHtml, escapeHtml } from '@shared/utils/print';
+import { sendPrintJob } from '@shared/utils/print';
+import { buildDayEndReceiptHtml } from '@shared/utils/dayEndReceipt';
 
 const emit = defineEmits(['done']);
 
@@ -74,54 +75,23 @@ function hasPrintPrinter() {
     || catalog.settings.printers_from_env === '1');
 }
 
-function money(n) {
-  return fmtMoney(n, catalog.currency);
-}
-
-function buildDayEndReceiptHtml() {
+function receiptHtml() {
   const s = summary.value;
   if (!s) return '';
   const counted = s.counted_cash != null ? Number(s.counted_cash) : countedCash.value;
-  const expected = s.expected_cash != null
-    ? Number(s.expected_cash)
-    : expectedCash.value;
-  const diff = counted - expected;
-  const cashier = auth.user?.name || auth.user?.username || '—';
-  const printedAt = new Date().toLocaleString('zh-HK', { hour12: false });
-  const payRows = (s.by_payment || []).map((p) =>
-    `<div class="row"><span class="grow">${escapeHtml(payLabel(p.payment_method))} ×${p.order_count}</span>`
-    + `<span>${escapeHtml(money(p.amount))}</span></div>`,
-  ).join('');
-
-  const parts = [
-    `<div class="center title">${escapeHtml(catalog.settings.store_name || '')}</div>`,
-    '<div class="center title">日結單</div>',
-    `<div class="center muted">${escapeHtml(s.business_date || '')}</div>`,
-    `<div class="center muted">${escapeHtml(printedAt)}</div>`,
-    '<hr class="sep"/>',
-    `<div class="row"><span>收銀員</span><span>${escapeHtml(cashier)}</span></div>`,
-    `<div class="row"><span>開市時間</span><span>${escapeHtml(s.start_time || '—')}</span></div>`,
-    `<div class="row"><span>日結時間</span><span>${escapeHtml(s.end_time || printedAt)}</span></div>`,
-    `<div class="row"><span>訂單數</span><span>${Number(s.order_count) || 0}</span></div>`,
-    `<div class="row total"><span>總營業額</span><span>${escapeHtml(money(s.total_sales))}</span></div>`,
-    '<hr class="sep"/>',
-    '<div class="muted">按支付方式</div>',
-    payRows || '<div class="center muted">本日尚無已結帳訂單</div>',
-    '<hr class="sep"/>',
-    '<div class="muted">錢箱對帳</div>',
-    `<div class="row"><span>開市現金</span><span>${escapeHtml(money(s.opening_cash))}</span></div>`,
-    `<div class="row"><span>現金收款</span><span>${escapeHtml(money(s.cash_amount))}</span></div>`,
-    `<div class="row"><span>應有現金</span><span>${escapeHtml(money(expected))}</span></div>`,
-    `<div class="row"><span>實點現金</span><span>${escapeHtml(money(counted))}</span></div>`,
-    `<div class="row total"><span>差額</span><span>${diff === 0 ? '相符' : escapeHtml(money(diff))}</span></div>`,
-    '<hr class="sep"/>',
-    '<div class="center muted">— 日結完 —</div>',
-  ];
-  return wrapReceiptHtml(parts.join('\n'), { title: '日結單' });
+  return buildDayEndReceiptHtml({
+    summary: s,
+    storeName: catalog.settings.store_name || '',
+    currency: catalog.currency,
+    cashierName: s.cashier_name || auth.user?.name || auth.user?.username || '—',
+    countedCash: counted,
+    paymentMethods: catalog.payments || [],
+    payLabel,
+  });
 }
 
 async function printDayEndReceipt() {
-  const html = buildDayEndReceiptHtml();
+  const html = receiptHtml();
   if (!html) return;
   if (!hasPrintPrinter()) {
     toast.error('尚未設定印表機，無法列印日結單');

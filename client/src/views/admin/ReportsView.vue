@@ -1,14 +1,17 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { api } from '@shared/api';
 import { useCatalogStore } from '@shared/stores/catalog';
 import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useToastStore } from '@shared/stores/toast';
+import Modal from '@shared/components/Modal.vue';
 import BarChart from '../../components/charts/BarChart.vue';
 import LineChart from '../../components/charts/LineChart.vue';
 import DonutChart from '../../components/charts/DonutChart.vue';
 import { downloadCSV, downloadExcel } from '../../utils/export';
 import { fmtDateTime, fmtMoney, fmtNum, fmtPct, thisMonth, today, PAYMENT_META } from '@shared/utils/format';
+import { buildDayEndReceiptHtml } from '@shared/utils/dayEndReceipt';
+import { sendPrintJob } from '@shared/utils/print';
 
 const catalog = useCatalogStore();
 const businessDay = useBusinessDayStore();
@@ -20,6 +23,110 @@ const cur = catalog.currency;
 /* ---------------- 日結單 ---------------- */
 const dailyDate = ref(today());
 const daily = ref(null);
+
+const receiptPreviewOpen = ref(false);
+const receiptLoading = ref(false);
+const receiptPrinting = ref(false);
+const receiptDays = ref([]);
+const receiptDayId = ref(null);
+const receiptSummary = ref(null);
+const receiptFrameH = ref(0);
+
+const receiptHtml = computed(() => {
+  if (!receiptSummary.value) return '';
+  return buildDayEndReceiptHtml({
+    summary: receiptSummary.value,
+    storeName: catalog.settings.store_name || catalog.storeName || '',
+    currency: catalog.currency,
+    cashierName: receiptSummary.value.cashier_name || '—',
+    paymentMethods: catalog.payments || [],
+    payLabel: (code) => {
+      if (PAYMENT_META[code]?.label) return PAYMENT_META[code].label;
+      const pm = catalog.payments?.find((p) => p.code === code);
+      return pm?.name || code || '—';
+    },
+  });
+});
+
+function fitReceiptFrame(e) {
+  const frame = e?.target;
+  const doc = frame?.contentDocument;
+  if (!doc?.body) return;
+  // 緊貼內容高度，避免預覽框留白
+  const h = Math.ceil(Math.max(doc.body.scrollHeight, doc.documentElement?.scrollHeight || 0));
+  receiptFrameH.value = Math.max(120, h + 2);
+}
+
+function hasPrintPrinter() {
+  return !!(catalog.settings.printer_print_only
+    || catalog.settings.printer_open_drawer
+    || catalog.settings.printer_receipt
+    || catalog.settings.printers_from_env === '1');
+}
+
+async function loadReceiptSummary(id) {
+  if (!id) {
+    receiptSummary.value = null;
+    receiptFrameH.value = 0;
+    return;
+  }
+  receiptFrameH.value = 0;
+  receiptSummary.value = await api.get(`/business-days/${id}/summary`);
+}
+
+async function openDayEndReceiptPreview() {
+  receiptLoading.value = true;
+  try {
+    const days = await api.get(`/business-days?business_date=${dailyDate.value}&limit=50`);
+    const usable = (days || []).filter((d) => d.status !== 'voided');
+    if (!usable.length) {
+      toast.error(`營業日 ${dailyDate.value} 尚無日結單可預覽`);
+      return;
+    }
+    receiptDays.value = usable;
+    const preferred = usable.find((d) => d.status === 'closed') || usable[0];
+    receiptDayId.value = preferred.id;
+    await loadReceiptSummary(preferred.id);
+    receiptPreviewOpen.value = true;
+  } catch (e) {
+    toast.error(e.message);
+  } finally {
+    receiptLoading.value = false;
+  }
+}
+
+watch(receiptDayId, async (id, prev) => {
+  if (!receiptPreviewOpen.value || id == null || Number(id) === Number(prev)) return;
+  try {
+    await loadReceiptSummary(id);
+  } catch (e) {
+    toast.error(e.message);
+  }
+});
+
+async function printDayEndReceiptFromReport() {
+  const html = receiptHtml.value;
+  if (!html) return;
+  if (!hasPrintPrinter()) {
+    toast.error('尚未設定印表機，無法列印日結單');
+    return;
+  }
+  receiptPrinting.value = true;
+  try {
+    await sendPrintJob({
+      role: 'receipt',
+      html,
+      jobName: `day-end-${receiptSummary.value?.business_date || dailyDate.value}`,
+      widthMm: 80,
+      openDrawer: false,
+    });
+    toast.success('已送交日結單列印');
+  } catch (e) {
+    toast.error(e.message || '日結單列印失敗');
+  } finally {
+    receiptPrinting.value = false;
+  }
+}
 
 async function loadDaily() {
   try {
@@ -205,6 +312,9 @@ const tabs = [
         <input v-model="dailyDate" type="date" class="input !w-44" @change="loadDaily" />
         <button class="btn-ghost btn-sm" @click="loadDaily">查詢</button>
         <div class="flex-1" />
+        <button class="btn-ghost btn-sm" :disabled="receiptLoading" @click="openDayEndReceiptPreview">
+          {{ receiptLoading ? '載入中…' : '預覽日結單' }}
+        </button>
         <button class="btn-ghost btn-sm" @click="exportDailyCSV">匯出 CSV</button>
         <button class="btn-primary btn-sm" @click="exportDailyExcel">匯出 Excel</button>
       </div>
@@ -427,5 +537,41 @@ const tabs = [
         </table>
       </div>
     </template>
+
+    <Modal
+      v-model="receiptPreviewOpen"
+      title="日結單預覽"
+      width="max-w-lg"
+      panel-class="!max-h-[96vh]"
+      body-class="!overflow-visible !p-4"
+    >
+      <div class="space-y-2">
+        <div v-if="receiptDays.length > 1" class="flex items-center gap-2">
+          <span class="text-xs text-gray-500 shrink-0">營業日紀錄</span>
+          <select v-model.number="receiptDayId" class="input !py-1.5 text-sm">
+            <option v-for="d in receiptDays" :key="d.id" :value="d.id">
+              #{{ d.id }} · {{ d.cashier_name || '—' }} · {{ d.status === 'open' ? '營業中' : '已日結' }}
+            </option>
+          </select>
+        </div>
+        <div class="rounded-xl border border-gray-200 bg-gray-50 p-2 flex justify-center">
+          <iframe
+            v-if="receiptHtml"
+            class="bg-white shadow-sm block max-w-full"
+            title="日結單預覽"
+            :srcdoc="receiptHtml"
+            :style="{ width: '80mm', height: `${receiptFrameH || 160}px`, border: 0 }"
+            @load="fitReceiptFrame"
+          />
+          <div v-else class="py-12 text-center text-gray-300 text-sm">尚無可預覽內容</div>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn-ghost" @click="receiptPreviewOpen = false">關閉</button>
+        <button class="btn-primary" :disabled="receiptPrinting || !receiptHtml" @click="printDayEndReceiptFromReport">
+          {{ receiptPrinting ? '列印中…' : '列印' }}
+        </button>
+      </template>
+    </Modal>
   </div>
 </template>
