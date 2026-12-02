@@ -180,7 +180,9 @@ async function api(p, method = 'GET', body, role = 'manager', uid = 1) {
     check('D2 收銀員作廢開市 403', false, '無進行中營業日');
   }
 
-  const closed = ((await api('/business-days?limit=60')).data || []).find((d) => d.status === 'closed');
+  const bdList = (await api('/business-days?limit=60')).data;
+  const bdItems = Array.isArray(bdList) ? bdList : (bdList?.items || []);
+  const closed = bdItems.find((d) => d.status === 'closed');
   if (closed) {
     const onClosed = await api(`/business-days/${closed.id}/void-open`, 'POST', {});
     check('D7 已日結不可作廢開市', onClosed.status === 400, onClosed.message);

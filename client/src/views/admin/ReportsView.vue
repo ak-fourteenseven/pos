@@ -2,19 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { api } from '@shared/api';
 import { useCatalogStore } from '@shared/stores/catalog';
-import { useBusinessDayStore } from '@shared/stores/businessDay';
 import { useToastStore } from '@shared/stores/toast';
 import Modal from '@shared/components/Modal.vue';
 import BarChart from '../../components/charts/BarChart.vue';
 import LineChart from '../../components/charts/LineChart.vue';
 import DonutChart from '../../components/charts/DonutChart.vue';
 import { downloadCSV, downloadExcel } from '../../utils/export';
-import { fmtDateTime, fmtMoney, fmtNum, fmtPct, thisMonth, today, PAYMENT_META } from '@shared/utils/format';
+import { fmtMoney, fmtNum, fmtPct, thisMonth, today, PAYMENT_META } from '@shared/utils/format';
 import { buildDayEndReceiptHtml } from '@shared/utils/dayEndReceipt';
 import { sendPrintJob } from '@shared/utils/print';
 
 const catalog = useCatalogStore();
-const businessDay = useBusinessDayStore();
 const toast = useToastStore();
 
 const tab = ref('daily');
@@ -77,8 +75,9 @@ async function loadReceiptSummary(id) {
 async function openDayEndReceiptPreview() {
   receiptLoading.value = true;
   try {
-    const days = await api.get(`/business-days?business_date=${dailyDate.value}&limit=50`);
-    const usable = (days || []).filter((d) => d.status !== 'voided');
+    const dayRes = await api.get(`/business-days?business_date=${dailyDate.value}&pageSize=50`);
+    const days = Array.isArray(dayRes) ? dayRes : (dayRes?.items || []);
+    const usable = days.filter((d) => d.status !== 'voided');
     if (!usable.length) {
       toast.error(`營業日 ${dailyDate.value} 尚無日結單可預覽`);
       return;
@@ -273,14 +272,131 @@ function exportProductCSV() {
 }
 
 /* ---------------- 營業日 ---------------- */
+const BD_PAGE_SIZE = 15;
+const bdFrom = ref(`${thisMonth()}-01`);
+const bdTo = ref(today());
+const bdStatus = ref('');
+const bdPage = ref(1);
+const bdTotal = ref(0);
+const bdRows = ref([]);
+const bdLoading = ref(false);
+const bdExporting = ref(false);
+
+const bdTotalPages = computed(() => Math.max(1, Math.ceil(bdTotal.value / BD_PAGE_SIZE)));
+
+function businessDayStatusLabel(status) {
+  if (status === 'open') return '營業中';
+  if (status === 'voided') return '已作廢開市';
+  return '已日結';
+}
+
+function businessDaysQuery(extra = {}) {
+  const qs = new URLSearchParams();
+  if (bdFrom.value) qs.set('from', bdFrom.value);
+  if (bdTo.value) qs.set('to', bdTo.value);
+  if (bdStatus.value) qs.set('status', bdStatus.value);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v != null && v !== '') qs.set(k, String(v));
+  }
+  return qs.toString();
+}
+
+async function loadBusinessDays(page = bdPage.value) {
+  bdLoading.value = true;
+  try {
+    const data = await api.get(`/business-days?${businessDaysQuery({
+      page,
+      pageSize: BD_PAGE_SIZE,
+    })}`);
+    bdRows.value = data?.items || [];
+    bdTotal.value = Number(data?.total) || 0;
+    bdPage.value = Number(data?.page) || page;
+    if (bdPage.value > bdTotalPages.value) {
+      bdPage.value = bdTotalPages.value;
+      if (page !== bdPage.value) await loadBusinessDays(bdPage.value);
+    }
+  } catch (e) {
+    toast.error(e.message);
+  } finally {
+    bdLoading.value = false;
+  }
+}
+
+function searchBusinessDays() {
+  bdPage.value = 1;
+  return loadBusinessDays(1);
+}
+
+async function fetchFilteredBusinessDaysAll() {
+  const data = await api.get(`/business-days?${businessDaysQuery({
+    page: 1,
+    pageSize: 5000,
+  })}`);
+  return data?.items || [];
+}
+
+function businessDayExportRows(rows) {
+  const header = [
+    '#', '營業日', '收銀員', '開市現金', '實點現金', '開市時間', '日結時間',
+    '營業額', '現金收款', '訂單數', '狀態',
+  ];
+  const body = (rows || []).map((s) => [
+    s.id,
+    s.business_date,
+    s.cashier_name || '',
+    Number(s.opening_cash) || 0,
+    s.counted_cash != null ? Number(s.counted_cash) : '',
+    s.start_time || '',
+    s.end_time || '',
+    Number(s.total_sales) || 0,
+    Number(s.cash_amount) || 0,
+    Number(s.order_count) || 0,
+    businessDayStatusLabel(s.status),
+  ]);
+  return [header, ...body];
+}
+
+async function exportBusinessDaysCSV() {
+  bdExporting.value = true;
+  try {
+    const rows = await fetchFilteredBusinessDaysAll();
+    if (!rows.length) {
+      toast.error('篩選結果無資料可匯出');
+      return;
+    }
+    downloadCSV(`營業日紀錄-${today()}.csv`, businessDayExportRows(rows));
+    toast.success(`CSV 已匯出（${rows.length} 筆）`);
+  } catch (e) {
+    toast.error(e.message);
+  } finally {
+    bdExporting.value = false;
+  }
+}
+
+async function exportBusinessDaysExcel() {
+  bdExporting.value = true;
+  try {
+    const rows = await fetchFilteredBusinessDaysAll();
+    if (!rows.length) {
+      toast.error('篩選結果無資料可匯出');
+      return;
+    }
+    await downloadExcel(`營業日紀錄-${today()}.xlsx`, [
+      { name: '營業日紀錄', rows: businessDayExportRows(rows) },
+    ]);
+    toast.success(`Excel 已匯出（${rows.length} 筆）`);
+  } catch (e) {
+    toast.error(e.message);
+  } finally {
+    bdExporting.value = false;
+  }
+}
+
 onMounted(async () => {
   try {
     await catalog.loadAll();
   } catch { /* 忽略 */ }
-  await Promise.all([loadDaily(), loadMonthly(), loadProductReport()]);
-  try {
-    await businessDay.loadRecords();
-  } catch { /* 忽略 */ }
+  await Promise.all([loadDaily(), loadMonthly(), loadProductReport(), loadBusinessDays(1)]);
 });
 
 const tabs = [
@@ -486,9 +602,31 @@ const tabs = [
 
     <!-- ============ 營業日 ============ -->
     <template v-if="tab === 'businessDays'">
+      <div class="flex items-center gap-3 mb-4 flex-wrap">
+        <input v-model="bdFrom" type="date" class="input !w-40" />
+        <span class="text-gray-400 text-sm">至</span>
+        <input v-model="bdTo" type="date" class="input !w-40" />
+        <select v-model="bdStatus" class="input !w-36">
+          <option value="">全部狀態</option>
+          <option value="open">營業中</option>
+          <option value="closed">已日結</option>
+          <option value="voided">已作廢開市</option>
+        </select>
+        <button class="btn-ghost btn-sm" :disabled="bdLoading" @click="searchBusinessDays">查詢</button>
+        <div class="flex-1" />
+        <button class="btn-ghost btn-sm" :disabled="bdExporting || bdLoading" @click="exportBusinessDaysCSV">
+          {{ bdExporting ? '匯出中…' : '匯出 CSV' }}
+        </button>
+        <button class="btn-primary btn-sm" :disabled="bdExporting || bdLoading" @click="exportBusinessDaysExcel">
+          {{ bdExporting ? '匯出中…' : '匯出 Excel' }}
+        </button>
+      </div>
       <div class="card p-5 overflow-x-auto">
-        <h3 class="font-extrabold mb-3">營業日紀錄</h3>
-        <p class="text-xs text-gray-400 mb-3">開市與日結請於收銀台操作；此處供查閱歷史紀錄。</p>
+        <div class="flex items-center gap-2 mb-3">
+          <h3 class="font-extrabold">營業日紀錄</h3>
+          <span class="text-xs text-gray-400">共 {{ bdTotal }} 筆</span>
+        </div>
+        <p class="text-xs text-gray-400 mb-3">開市與日結請於收銀台操作；此處供查閱歷史紀錄。開市／日結時間僅見於匯出檔。</p>
         <table class="w-full text-sm [&_td]:align-middle [&_th]:align-middle">
           <thead>
             <tr class="text-left text-xs text-gray-400 border-b">
@@ -497,8 +635,6 @@ const tabs = [
               <th class="py-2">收銀員</th>
               <th class="py-2 text-right">開市現金</th>
               <th class="py-2 text-right">實點現金</th>
-              <th class="py-2">開市時間</th>
-              <th class="py-2">日結時間</th>
               <th class="py-2 text-right">營業額</th>
               <th class="py-2 text-right">現金收款</th>
               <th class="py-2 text-right">訂單數</th>
@@ -506,14 +642,12 @@ const tabs = [
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in businessDay.records" :key="s.id" class="border-b border-gray-50">
+            <tr v-for="s in bdRows" :key="s.id" class="border-b border-gray-50">
               <td class="py-2 font-bold">#{{ s.id }}</td>
               <td class="py-2 font-bold">{{ s.business_date }}</td>
               <td class="py-2">{{ s.cashier_name || '—' }}</td>
               <td class="py-2 text-right">{{ fmtMoney(s.opening_cash, cur) }}</td>
               <td class="py-2 text-right">{{ s.counted_cash != null ? fmtMoney(s.counted_cash, cur) : '—' }}</td>
-              <td class="py-2 text-gray-500">{{ fmtDateTime(s.start_time) }}</td>
-              <td class="py-2 text-gray-500">{{ s.end_time ? fmtDateTime(s.end_time) : '—' }}</td>
               <td class="py-2 text-right font-bold text-brand-600">{{ fmtMoney(s.total_sales, cur) }}</td>
               <td class="py-2 text-right">{{ fmtMoney(s.cash_amount, cur) }}</td>
               <td class="py-2 text-right">{{ s.order_count }}</td>
@@ -526,15 +660,30 @@ const tabs = [
                       ? 'bg-red-100 text-red-700'
                       : 'bg-gray-100 text-gray-500'"
                 >
-                  {{ s.status === 'open' ? '營業中' : s.status === 'voided' ? '已作廢開市' : '已日結' }}
+                  {{ businessDayStatusLabel(s.status) }}
                 </span>
               </td>
             </tr>
-            <tr v-if="!businessDay.records.length">
-              <td colspan="11" class="py-8 text-center text-gray-300">尚無營業日紀錄</td>
+            <tr v-if="!bdRows.length">
+              <td colspan="9" class="py-8 text-center text-gray-300">
+                {{ bdLoading ? '載入中…' : '篩選結果無資料' }}
+              </td>
             </tr>
           </tbody>
         </table>
+        <div v-if="bdTotalPages > 1" class="mt-4 flex items-center justify-between gap-2">
+          <button
+            class="btn-ghost btn-sm"
+            :disabled="bdLoading || bdPage <= 1"
+            @click="loadBusinessDays(bdPage - 1)"
+          >‹ 上一頁</button>
+          <span class="text-xs text-gray-400 tabular-nums">{{ bdPage }} / {{ bdTotalPages }}</span>
+          <button
+            class="btn-ghost btn-sm"
+            :disabled="bdLoading || bdPage >= bdTotalPages"
+            @click="loadBusinessDays(bdPage + 1)"
+          >下一頁 ›</button>
+        </div>
       </div>
     </template>
 

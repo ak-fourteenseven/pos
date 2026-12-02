@@ -1662,18 +1662,39 @@ function businessDaySummary(db, day) {
 }
 app.get('/api/business-days', (req, res) => {
   const db = getDb();
-  const limit = Math.min(200, Number(req.query.limit) || 60);
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const pageSize = Math.min(5000, Math.max(1, Number(req.query.pageSize || req.query.limit) || 20));
   const businessDate = req.query.business_date ? String(req.query.business_date).slice(0, 10) : '';
-  let sql = `SELECT b.*, st.name AS cashier_name FROM business_days b
-    LEFT JOIN staff st ON st.id = b.cashier_id`;
+  const from = req.query.from ? String(req.query.from).slice(0, 10) : '';
+  const to = req.query.to ? String(req.query.to).slice(0, 10) : '';
+  const status = req.query.status ? String(req.query.status) : '';
+
+  const where = [];
   const args = [];
   if (/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
-    sql += ' WHERE b.business_date = ?';
+    where.push('b.business_date = ?');
     args.push(businessDate);
+  } else {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+      where.push('b.business_date >= ?');
+      args.push(from);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      where.push('b.business_date <= ?');
+      args.push(to);
+    }
   }
-  sql += ' ORDER BY b.id DESC LIMIT ?';
-  args.push(limit);
-  ok(res, db.prepare(sql).all(...args));
+  if (['open', 'closed', 'voided'].includes(status)) {
+    where.push('b.status = ?');
+    args.push(status);
+  }
+  const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+  const total = Number(db.prepare(`SELECT COUNT(*) AS c FROM business_days b${whereSql}`).get(...args).c) || 0;
+  const offset = (page - 1) * pageSize;
+  const items = db.prepare(`SELECT b.*, st.name AS cashier_name FROM business_days b
+    LEFT JOIN staff st ON st.id = b.cashier_id${whereSql}
+    ORDER BY b.id DESC LIMIT ? OFFSET ?`).all(...args, pageSize, offset);
+  ok(res, { items, total, page, pageSize });
 });
 app.get('/api/business-days/current', (req, res) => {
   const db = getDb();

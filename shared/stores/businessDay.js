@@ -74,8 +74,17 @@ export const useBusinessDayStore = defineStore('businessDay', {
       useToastStore().success(`已作廢開市 · 退款 ${rec.refunded_count ?? 0} 筆`);
       return rec;
     },
-    async loadRecords() {
-      this.records = await api.get('/business-days?limit=60');
+    async loadRecords({ limit = 60, from, to, status, business_date, page = 1, pageSize } = {}) {
+      const qs = new URLSearchParams();
+      qs.set('page', String(page));
+      qs.set('pageSize', String(pageSize || limit));
+      if (from) qs.set('from', from);
+      if (to) qs.set('to', to);
+      if (status) qs.set('status', status);
+      if (business_date) qs.set('business_date', business_date);
+      const data = await api.get(`/business-days?${qs}`);
+      this.records = Array.isArray(data) ? data : (data?.items || []);
+      return data;
     },
   },
 });
