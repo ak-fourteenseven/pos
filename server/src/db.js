@@ -384,9 +384,23 @@ function seed() {
   P(5, '布朗尼', 65, '🍫', '#451a03');
 
   const insertTable = d.prepare('INSERT INTO tables (table_number, area, capacity) VALUES (?, ?, ?)');
-  for (let i = 1; i <= 18; i++) insertTable.run(`A${i}`, '大廳', 4);
+  for (let i = 1; i <= 20; i++) insertTable.run(`A${i}`, '大廳', 4);
+  for (let i = 1; i <= 10; i++) insertTable.run(`B${i}`, '大廳 B', 4);
   for (let i = 1; i <= 10; i++) insertTable.run(`KP${i}`, 'Keeta 外賣區', 4);
   for (let i = 1; i <= 10; i++) insertTable.run(`FP${i}`, 'Food Panda 外賣區', 4);
+}
+
+/** 補齊預設桌台（既有庫不重建，只插入缺號） */
+function ensureDefaultTables(d = getDb()) {
+  const exists = d.prepare('SELECT id FROM tables WHERE table_number = ?');
+  const insert = d.prepare('INSERT INTO tables (table_number, area, capacity) VALUES (?, ?, ?)');
+  const ensure = (tableNumber, area, capacity = 4) => {
+    if (!exists.get(tableNumber)) insert.run(tableNumber, area, capacity);
+  };
+  for (let i = 1; i <= 20; i++) ensure(`A${i}`, '大廳');
+  for (let i = 1; i <= 10; i++) ensure(`B${i}`, '大廳 B');
+  for (let i = 1; i <= 10; i++) ensure(`KP${i}`, 'Keeta 外賣區');
+  for (let i = 1; i <= 10; i++) ensure(`FP${i}`, 'Food Panda 外賣區');
 }
 
 /* ---------------- 遷移：為既有資料庫補欄位 ---------------- */
@@ -516,8 +530,9 @@ function migrate() {
     }
   }
   d.prepare("UPDATE payment_methods SET name = '轉數快', fee_rate = 0 WHERE code = 'fps'").run();
-  // 移除包廂桌位（B1–B18）
+  // 移除包廂桌位（舊 B1–B18）；大廳 B 為獨立區域
   d.prepare("DELETE FROM tables WHERE area = '包廂'").run();
+  ensureDefaultTables(d);
   // 補上外賣平台支付方式（既有庫）
   add('payment_methods', 'show', '"show" INTEGER DEFAULT 1');
   d.prepare('UPDATE payment_methods SET "show" = 1 WHERE "show" IS NULL').run();

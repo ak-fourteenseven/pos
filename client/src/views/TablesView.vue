@@ -32,13 +32,22 @@ onMounted(async () => {
   }
 });
 
+const AREA_ORDER = ['大廳', '大廳 A', '大廳 B', 'Keeta 外賣區', 'Food Panda 外賣區'];
+
 const areas = computed(() => {
   const map = new Map();
   for (const t of catalog.tables) {
     if (!map.has(t.area)) map.set(t.area, []);
     map.get(t.area).push(t);
   }
-  return [...map.entries()];
+  return [...map.entries()].sort((a, b) => {
+    const ia = AREA_ORDER.indexOf(a[0]);
+    const ib = AREA_ORDER.indexOf(b[0]);
+    const ra = ia === -1 ? 999 : ia;
+    const rb = ib === -1 ? 999 : ib;
+    if (ra !== rb) return ra - rb;
+    return String(a[0]).localeCompare(String(b[0]), 'zh-Hant');
+  });
 });
 
 /** 用餐中 = 点餐中 + 制作中 */
